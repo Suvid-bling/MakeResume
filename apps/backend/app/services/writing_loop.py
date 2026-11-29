@@ -26,6 +26,7 @@ from app.schemas.models import ImproveDiffResult, ResumeChange
 from app.schemas.writing import CriticNote, WritingFinding, WritingReport
 from app.services.improver import _resolve_path, _sanitize_user_input, apply_diffs
 from app.services.writing_quality import (
+    EM_DASH_RE,
     check_writing,
     fact_violations,
     hard_paths,
@@ -174,6 +175,52 @@ def _problems(
     return problems
 
 
+def _scrub_row(text: str) -> str:
+    return scrub_em_dashes(text) if EM_DASH_RE.search(text) else text
+
+
+def scrub_resume_em_dashes(data: dict[str, Any]) -> dict[str, Any]:
+    """A copy of ``data`` with em dashes removed from the summary and every row.
+
+    Only text that has an em dash changes (the scrub also squeezes blanks and trims,
+    which would touch rows that are fine).
+    """
+    current = copy.deepcopy(data)
+    summary = current.get("summary")
+    if isinstance(summary, str):
+        current["summary"] = _scrub_row(summary)
+    for section in ("workExperience", "personalProjects"):
+        entries = current.get(section)
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            rows = entry.get("description") if isinstance(entry, dict) else None
+            if isinstance(rows, list):
+                entry["description"] = [
+                    _scrub_row(row) if isinstance(row, str) else row for row in rows
+                ]
+    return current
+
+
+def _code_only_result(data: dict[str, Any], language: str) -> WritingLoopResult:
+    """The business-layout writing pass: code rules only, no AI call.
+
+    Em dashes (the one hard rule left) are removed by code, so nothing is left for a
+    rewrite, and the AI critic is skipped: work entries are paragraphs whose result
+    is optional, which the critic's "no outcome" and "weak opener" checks would fight.
+    """
+    current = scrub_resume_em_dashes(data)
+    findings = check_writing(current, language, business_layout=True)
+    report = WritingReport(
+        score=writing_score(current, findings),
+        findings=findings,
+        critic_notes=[],
+        rewritten_paths=[],
+        rejected_rewrites=0,
+    )
+    return WritingLoopResult(data=current, report=report)
+
+
 async def run_writing_loop(
     data: dict[str, Any],
     *,
@@ -184,13 +231,19 @@ async def run_writing_loop(
     known_terms: list[str] | None = None,
     progress: dict[str, str] | None = None,
     raise_errors: bool = False,
+    business_layout: bool = False,
 ) -> WritingLoopResult:
     """Critique ``data`` and rewrite the lines with hard findings once.
 
     By default a failed AI call never fails the caller: the loop keeps the
     data it had and reports what the code rules found. ``raise_errors`` makes
     the failure propagate instead (the standalone action reports it).
+
+    ``business_layout`` makes the pass code-only (see ``_code_only_result``): no
+    critique call, no rewrite call.
     """
+    if business_layout:
+        return _code_only_result(data, language)
     current = copy.deepcopy(data)
     findings = check_writing(current, language)
     critic: dict[str, dict[str, Any]] = {}
@@ -289,15 +342,19 @@ def finalized_writing_report(
     data: dict[str, Any],
     language: str,
     baseline: dict[str, Any] | None = None,
+    *,
+    business_layout: bool = False,
 ) -> WritingReport:
     """Rescore ``data`` (after the preservation layer) and add the baseline score.
 
     Keeps the loop's critic notes and rewrite counts; ``report`` is None when
     the loop did not run, and then only the code rules report.
     """
-    findings = check_writing(data, language)
+    findings = check_writing(data, language, business_layout=business_layout)
     before = (
-        writing_score(baseline, check_writing(baseline, language))
+        writing_score(
+            baseline, check_writing(baseline, language, business_layout=business_layout)
+        )
         if baseline is not None
         else None
     )

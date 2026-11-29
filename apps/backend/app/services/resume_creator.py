@@ -27,8 +27,10 @@ from app.prompts import (
     get_language_name,
 )
 from app.schemas.models import CreateCheckItem, ResumeData
+from app.services.business_layout import layout_rows
 from app.services.content_budget import (
     ContentBudget,
+    business_layout_rules,
     plan_budget,
     render_budget_block,
 )
@@ -118,16 +120,22 @@ def render_style_rules(
     *,
     same_language: bool,
     budgeted: bool = False,
+    business_layout: bool = False,
 ) -> str:
     """Render ``profile`` into a numbered rule list for the generation prompt.
 
     With ``budgeted`` the content budget decides row counts and line limits, so the
     sample only drives tone, structure and the typical row length.
+
+    With ``business_layout`` work entries are business paragraphs whose result is
+    optional: no "nearly every bullet needs a number" rule, no per-bullet length range
+    (the budget's paragraph limit applies) and a sentence structure that makes the
+    result conditional.
     """
     rules: list[str] = []
     if targets and not budgeted:
         rules.append("- Match the target bullet count given for each entry below (±1).")
-    if profile.quantified_ratio >= 0.5:
+    if profile.quantified_ratio >= 0.5 and not business_layout:
         rules.append(
             "- Nearly every bullet should state a quantified result (a number, "
             "percentage, count or duration), as in the reference sample."
@@ -144,7 +152,13 @@ def render_style_rules(
         f"- Write the summary as {profile.summary_sentences} sentence"
         f"{'s' if profile.summary_sentences != 1 else ''}, like the reference sample."
     )
-    if same_language:
+    if same_language and business_layout:
+        rules.append(
+            "- Match the reference sample's sentence structure: say what was done "
+            "(object, with tools/technologies named), and only when that work can be "
+            "measured, end with its result."
+        )
+    elif same_language:
         unit = "characters" if profile.language == "zh" else "words"
         limit = " (never above the content budget's line limit)" if budgeted else ""
         rules.append(
@@ -270,6 +284,7 @@ def merge_created_content(
     *,
     role_title: str,
     max_bullets_per_entry: int | None,
+    business_layout: bool = False,
 ) -> dict[str, Any]:
     """Merge generated ``content`` onto an unmodified copy of ``master_data``.
 
@@ -277,6 +292,10 @@ def merge_created_content(
     additional.technicalSkills change. Everything else — company, location,
     years, entry count, education, projects, languages, certifications,
     awards, customSections, sectionMeta — is the master's, untouched.
+
+    With ``business_layout`` each work entry's rows are laid out as business paragraphs
+    first (``business_layout.layout_rows``: ` -> ` markers become the separator, stray
+    result and source rows fold or go) and every row is ``plain``.
     """
     result = copy.deepcopy(master_data)
 
@@ -304,18 +323,22 @@ def merge_created_content(
         bullets: list[str] = []
         styles: list[str] = []
         raw_styles = generated.get("descriptionStyles")
-        for row_index, raw_row in enumerate(generated.get("description", [])):
-            raw = str(raw_row).strip()
-            # A row written as "-> outcome" (also "→", "➜") is a result row.
-            is_result = bool(_RESULT_ROW_RE.match(raw)) or (
-                isinstance(raw_styles, list)
-                and row_index < len(raw_styles)
-                and raw_styles[row_index] == "result"
-            )
-            text = scrub_em_dashes(_ROW_MARKER_RE.sub("", raw).strip())
-            if text:
-                bullets.append(text)
-                styles.append("result" if is_result else "bullet")
+        if business_layout:
+            bullets = layout_rows(generated.get("description", []))
+            styles = ["plain"] * len(bullets)
+        else:
+            for row_index, raw_row in enumerate(generated.get("description", [])):
+                raw = str(raw_row).strip()
+                # A row written as "-> outcome" (also "→", "➜") is a result row.
+                is_result = bool(_RESULT_ROW_RE.match(raw)) or (
+                    isinstance(raw_styles, list)
+                    and row_index < len(raw_styles)
+                    and raw_styles[row_index] == "result"
+                )
+                text = scrub_em_dashes(_ROW_MARKER_RE.sub("", raw).strip())
+                if text:
+                    bullets.append(text)
+                    styles.append("result" if is_result else "bullet")
         if max_bullets_per_entry is not None:
             bullets = bullets[:max_bullets_per_entry]
             styles = styles[:max_bullets_per_entry]
@@ -391,12 +414,17 @@ def check_created_style(
     master_text: str,
     same_language: bool,
     from_budget: bool = False,
+    business_layout: bool = False,
 ) -> tuple[list[CreateCheckItem], list[CreateCheckItem]]:
     """Hard (repair-worthy) and soft (informational) style/grounding checks.
 
     ``targets`` are the row counts each entry should have: the content budget's when
     ``from_budget`` (action rows and result rows counted together), else the style
     sample's. Either way a count more than one away is a ``bullet_count_mismatch``.
+
+    With ``business_layout`` the rows are counted as paragraphs (a stray result row
+    folds into the paragraph above, so it must not cost a repair call), and the
+    quantification and length-drift notes are skipped: a result is optional there.
     """
     hard: list[CreateCheckItem] = []
     soft: list[CreateCheckItem] = []
@@ -413,6 +441,8 @@ def check_created_style(
         entry = by_index.get(index)
         bullets = entry.get("description", []) if entry else []
         bullets = [b for b in bullets if isinstance(b, str)]
+        if business_layout:
+            bullets = layout_rows(bullets)
         all_bullets.extend(bullets)
         if abs(len(bullets) - target) > 1:
             hard.append(
@@ -488,7 +518,7 @@ def check_created_style(
                 )
             )
 
-    if all_bullets:
+    if all_bullets and not business_layout:
         quantified = sum(1 for b in all_bullets if re.search(r"\d", b))
         generated_ratio = quantified / len(all_bullets)
         if profile.quantified_ratio - generated_ratio > 0.25:
@@ -587,8 +617,14 @@ def budget_row_targets(
     return targets
 
 
-def render_create_budget(budget: ContentBudget | None, cap: int | None) -> str:
-    """The ``{length_budget}`` text of the create prompt, padded with blank lines."""
+def render_create_budget(
+    budget: ContentBudget | None, cap: int | None, business_layout: bool = False
+) -> str:
+    """The ``{length_budget}`` text of the create prompt, padded with blank lines.
+
+    With ``business_layout`` the paragraph rules are always in it, even when no budget
+    could be planned.
+    """
     block = render_budget_block(budget, create_mode=True) if budget is not None else ""
     if not block:
         block = (
@@ -596,6 +632,15 @@ def render_create_budget(budget: ContentBudget | None, cap: int | None) -> str:
             "with the number of rows listed above (plus or minus one) and keep every "
             "row within two lines."
         )
+        if business_layout:
+            block = "\n".join(
+                [
+                    "CONTENT BUDGET: no layout measurement is available. Write each "
+                    "entry with the number of paragraphs listed above (plus or minus "
+                    "one).",
+                    *business_layout_rules(create_mode=True),
+                ]
+            )
     if cap is not None:
         block += f"\nWrite at most {cap} bullets per entry."
     return f"\n{block}\n"
@@ -661,6 +706,7 @@ async def repair_created_length(
     language: str,
     max_bullets_per_entry: int | None,
     description_format: str,
+    business_layout: bool = False,
 ) -> dict[str, Any] | None:
     """One length-fit round for a created resume: the create repair prompt with the
     page gap as the problem.
@@ -678,6 +724,7 @@ async def repair_created_length(
         target_pages,
         job_keywords=job_keywords,
         description_format=description_format,
+        business_layout=business_layout,
     )
     skeleton = build_work_skeleton(data)
     expected_indices = {entry["index"] for entry in skeleton}
@@ -700,7 +747,11 @@ async def repair_created_length(
         output_language=get_language_name(language),
         problems=problems,
         style_rules=render_style_rules(
-            profile, targets, same_language=same_language, budgeted=True
+            profile,
+            targets,
+            same_language=same_language,
+            budgeted=True,
+            business_layout=business_layout,
         )
         or "- (no specific style rules)",
         style_sample=sample_text,
@@ -722,6 +773,7 @@ async def repair_created_length(
         master_text=_extract_all_text(data),
         same_language=same_language,
         from_budget=True,
+        business_layout=business_layout,
     )
     if any(item.code == "sample_overlap" for item in hard):
         logger.info("Create length fit: repair copied the style sample; discarded")
@@ -731,6 +783,7 @@ async def repair_created_length(
         result,
         role_title=str((data.get("personalInfo") or {}).get("title") or ""),
         max_bullets_per_entry=max_bullets_per_entry,
+        business_layout=business_layout,
     )
     merged["additional"] = copy.deepcopy(data.get("additional") or {})
     return ResumeData.model_validate(merged).model_dump()
@@ -751,6 +804,7 @@ async def generate_created_content(
     language: str,
     max_bullets_per_entry: int | None,
     budget: ContentBudget | None = None,
+    business_layout: bool = False,
 ) -> tuple[dict[str, Any], list[CreateCheckItem]]:
     """Generate create-mode content, check it, repair once if needed.
 
@@ -758,6 +812,11 @@ async def generate_created_content(
     sample's bullet counts and length rules in the prompt: its row counts are the
     targets and ``check_created_style`` compares against them. Without it the sample's
     counts apply, as before.
+
+    ``business_layout`` writes work entries as business paragraphs: the paragraph
+    rules ride in the budget text (and in the repair prompt's problem list, which has
+    no budget), the style rules stop asking for a number in every row, and the row
+    check counts paragraphs.
 
     Returns the LLM's content dict (not yet merged onto the master — call
     :func:`merge_created_content` next) and the style/grounding checks.
@@ -778,11 +837,15 @@ async def generate_created_content(
     sanitized_jd = _sanitize_user_input(job_description)
     output_language = get_language_name(language)
     style_rules = render_style_rules(
-        profile, targets, same_language=same_language, budgeted=from_budget
+        profile,
+        targets,
+        same_language=same_language,
+        budgeted=from_budget,
+        business_layout=business_layout,
     )
     skeleton_text = render_work_skeleton(skeleton, targets)
     keywords_str = _prepare_keywords_for_prompt(job_keywords)
-    length_budget = render_create_budget(budget, max_bullets_per_entry)
+    length_budget = render_create_budget(budget, max_bullets_per_entry, business_layout)
 
     def validator(result: dict[str, Any]) -> dict[str, Any]:
         return _validate_created_shape(result, expected_indices)
@@ -818,6 +881,7 @@ async def generate_created_content(
         master_text=master_text,
         same_language=same_language,
         from_budget=from_budget,
+        business_layout=business_layout,
     )
 
     logger.info(
@@ -832,9 +896,13 @@ async def generate_created_content(
     logger.info("Create mode: repairing %d hard style issue(s)", len(hard))
     import json as _json
 
+    problems = _render_problems(hard)
+    if business_layout:
+        # The repair prompt has no budget block: carry the paragraph rules here.
+        problems = "\n".join([problems, *business_layout_rules(create_mode=True)])
     repair_prompt = CREATE_RESUME_REPAIR_PROMPT.format(
         output_language=output_language,
-        problems=_render_problems(hard),
+        problems=problems,
         style_rules=style_rules or "- (no specific style rules)",
         style_sample=sample_text,
         job_description=sanitized_jd,
@@ -860,6 +928,7 @@ async def generate_created_content(
         master_text=master_text,
         same_language=same_language,
         from_budget=from_budget,
+        business_layout=business_layout,
     )
     checks = hard2 + soft2
     logger.info(

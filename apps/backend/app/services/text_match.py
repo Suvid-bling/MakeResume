@@ -34,6 +34,14 @@ def keyword_in_text(keyword: str, text: str) -> bool:
     return bool(re.search(pattern, normalized_text))
 
 
+def is_cjk_text(text: str) -> bool:
+    """True when more than 30% of the non-space characters are CJK (as the probe)."""
+    chars = [c for c in text if not c.isspace()]
+    if not chars:
+        return False
+    return sum(1 for c in chars if _CJK_RE.match(c)) / len(chars) > 0.3
+
+
 def normalize_skill_key(skill: str) -> str:
     """Normalize a skill for case-insensitive comparisons."""
     return re.sub(r"\s+", " ", skill.strip()).casefold()

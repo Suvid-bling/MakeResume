@@ -155,8 +155,15 @@ def _entry_key(path: str) -> str:
     return path.split(".description", 1)[0]
 
 
-def check_writing(data: dict[str, Any], language: str = "en") -> list[WritingFinding]:
-    """Return the rule findings for every writing unit of ``data``."""
+def check_writing(
+    data: dict[str, Any], language: str = "en", *, business_layout: bool = False
+) -> list[WritingFinding]:
+    """Return the rule findings for every writing unit of ``data``.
+
+    With ``business_layout`` the opener, length and metric rules are skipped: work
+    entries are written as business paragraphs, where a result is optional and the
+    lines are not bullets. The remaining hard rule (em dash) is fixed by code.
+    """
     english = language == "en"
     findings: list[WritingFinding] = []
     openers: dict[str, dict[str, list[str]]] = {}
@@ -174,17 +181,18 @@ def check_writing(data: dict[str, Any], language: str = "en") -> list[WritingFin
         if not english:
             continue
         is_bullet = path != "summary"
-        if is_bullet and _WEAK_OPENER_RE.search(text):
+        if is_bullet and not business_layout and _WEAK_OPENER_RE.search(text):
             add("weak_opener", "hard")
         if _FIRST_PERSON_RE.search(text):
             add("first_person", "soft")
         lowered = text.casefold()
         if any(keyword_in_text(phrase, lowered) for phrase in _AI_PHRASES):
             add("ai_phrase", "soft")
-        if is_bullet and len(text.split()) > _LONG_BULLET_WORDS:
-            add("long_bullet", "soft")
-        if is_bullet and not _DIGIT_RE.search(text):
-            add("no_metric", "soft")
+        if is_bullet and not business_layout:
+            if len(text.split()) > _LONG_BULLET_WORDS:
+                add("long_bullet", "soft")
+            if not _DIGIT_RE.search(text):
+                add("no_metric", "soft")
         # Result rows state an outcome, so they do not count as repeated openers.
         if is_bullet and path not in results:
             word = _first_word(text)

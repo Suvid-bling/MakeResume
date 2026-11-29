@@ -80,8 +80,13 @@ from app.schemas.refinement import RefinementConfig
 from app.schemas.writing import ApplyKeywordsRequest
 from app.schemas.writing_report import WritingReport
 from app.services.ats import compute_ats_score
-from app.services.budget_acceptance import accept_rewrite_rows, rewrites_from_changes
+from app.services.budget_acceptance import (
+    accept_rewrite_rows,
+    entry_indexes,
+    rewrites_from_changes,
+)
 from app.services.bullet_selector import SELECTABLE_SECTIONS
+from app.services.business_layout import apply_business_layout
 from app.services.content_budget import ContentBudget, render_style_caps
 from app.services.cover_letter import (
     generate_cover_letter,
@@ -1493,10 +1498,12 @@ async def _improve_preview_flow(
     description_format = effective_description_format(
         request.description_format, request.page_fit
     )
+    # Business paragraphs: Light nudge never rewrites rows, so it ignores the switch.
+    business_layout = request.business_layout and prompt_id != "nudge"
     length_plan: LengthPlan | None = None
     pre_plan_data = original_resume_data  # after bullet selection, before the budget
     if original_resume_data and (
-        target_pages is not None or description_format == "text"
+        target_pages is not None or description_format == "text" or business_layout
     ):
         progress["stage"] = "plan_content_budget"
         try:
@@ -1514,6 +1521,7 @@ async def _improve_preview_flow(
                     if selection_scores
                     else None
                 ),
+                business_layout=business_layout,
             )
         except (AIOperationDeadlineExceeded, PromptSizeError):
             raise
@@ -1535,6 +1543,7 @@ async def _improve_preview_flow(
         source_content = json.dumps(original_resume_data, ensure_ascii=False)
     budget_for_loop = length_plan.budget if length_plan is not None else None
     length_review_paths: list[str] = []
+    rewrite_paths: set[str] = set()  # entries whose rows were rewritten wholesale
 
     # Diff-based improvement: generate targeted changes, apply with verification
     if original_resume_data:
@@ -1586,7 +1595,6 @@ async def _improve_preview_flow(
         )
 
         progress["stage"] = "apply_resume_diffs"
-        rewrite_paths: set[str] = set()
         if length_plan is not None and length_plan.budget is not None:
             # Whole-entry rewrites (expand, condense, restructure) are checked per
             # entry and merged into the source first: inserting rows in the middle of
@@ -1597,6 +1605,7 @@ async def _improve_preview_flow(
                 rewrites_from_changes(diff_result.changes),
                 length_plan.budget,
                 master=full_master_data,
+                business_layout=business_layout,
             )
             original_resume_data = acceptance.data
             rewrite_paths = set(acceptance.accepted)
@@ -1701,6 +1710,13 @@ async def _improve_preview_flow(
         if refinement_attempted:
             response_warnings.append(REFINEMENT_FAILED_WARNING)
 
+    if business_layout and rewrite_paths:
+        # Keyword injection rewrites rows with an LLM: lay the accepted entries out
+        # again (by code; it changes nothing that is already paragraphs).
+        improved_data = apply_business_layout(
+            improved_data, entries=entry_indexes(rewrite_paths)
+        )
+
     improved_data, writing = await _run_tailor_writing_loop(
         improved_data,
         language,
@@ -1709,6 +1725,7 @@ async def _improve_preview_flow(
         style_rule=_length_style_rule(
             budget_for_loop, number=7 if prompt_id == "heavy" else 6
         ),
+        business_layout=business_layout,
     )
 
     if original_resume_data:
@@ -1870,7 +1887,11 @@ async def _improve_preview_flow(
             bullet_selection=bullet_selection,
             length_fit=length_fit,
             writing=finalized_writing_report(
-                writing, improved_data, language, original_resume_data
+                writing,
+                improved_data,
+                language,
+                original_resume_data,
+                business_layout=business_layout,
             ),
             warnings=response_warnings,
             refinement_attempted=refinement_attempted,
@@ -1945,8 +1966,10 @@ async def _create_preview_flow(
     description_format = effective_description_format(
         request.description_format, request.page_fit
     )
+    # Business paragraphs: one paragraph per business, the result optional at its end.
+    business_layout = request.business_layout
     create_plan: LengthPlan | None = None
-    if target_pages is not None or description_format == "text":
+    if target_pages is not None or description_format == "text" or business_layout:
         progress["stage"] = "plan_content_budget"
         try:
             create_plan = await plan_length(
@@ -1957,6 +1980,7 @@ async def _create_preview_flow(
                 job_keywords=job_keywords,
                 job_description=job["content"],
                 drop_skills=False,
+                business_layout=business_layout,
             )
         except (AIOperationDeadlineExceeded, PromptSizeError):
             raise
@@ -1977,6 +2001,7 @@ async def _create_preview_flow(
         language=language,
         max_bullets_per_entry=request.max_bullets_per_entry,
         **({"budget": create_budget} if create_budget is not None else {}),
+        **({"business_layout": True} if business_layout else {}),
     )
 
     role_title = ""
@@ -1988,6 +2013,7 @@ async def _create_preview_flow(
         draft,
         role_title=role_title,
         max_bullets_per_entry=request.max_bullets_per_entry,
+        business_layout=business_layout,
     )
 
     response_warnings: list[str] = [CREATE_MODE_WARNING]
@@ -2015,6 +2041,7 @@ async def _create_preview_flow(
         heavy=False,
         style_rule=style_rule,
         progress=progress,
+        business_layout=business_layout,
     )
     created_data = loop.data
     writing_report = loop.report
@@ -2052,6 +2079,7 @@ async def _create_preview_flow(
                 language=language,
                 max_bullets_per_entry=request.max_bullets_per_entry,
                 description_format=description_format,
+                business_layout=business_layout,
             )
 
         try:
@@ -2145,7 +2173,11 @@ async def _create_preview_flow(
             ats_score=_ats_score_model(created_data, job_keywords, None),
             length_fit=length_fit,
             writing=finalized_writing_report(
-                writing_report, created_data, language, master_data
+                writing_report,
+                created_data,
+                language,
+                master_data,
+                business_layout=business_layout,
             ),
             warnings=response_warnings,
             refinement_attempted=False,
@@ -2173,10 +2205,12 @@ async def _run_tailor_writing_loop(
     prompt_id: str,
     progress: dict[str, str] | None = None,
     style_rule: str = "",
+    business_layout: bool = False,
 ) -> tuple[dict[str, Any], WritingReport | None]:
     """Critique the tailored resume; rewrite hard findings unless Light nudge.
 
     ``style_rule`` adds one rule to the rewrite prompt (the budget's line caps).
+    ``business_layout`` makes the pass code-only: no critique and no rewrite call.
     A failure keeps the tailored resume as it was (the report is then None).
     """
     try:
@@ -2187,6 +2221,7 @@ async def _run_tailor_writing_loop(
             heavy=prompt_id == "heavy",
             style_rule=style_rule,
             progress=progress,
+            business_layout=business_layout,
         )
         return loop.data, loop.report
     except (AIOperationDeadlineExceeded, PromptSizeError):

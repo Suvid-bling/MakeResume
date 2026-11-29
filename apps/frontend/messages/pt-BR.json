@@ -826,6 +826,9 @@
       },
       "bulletsLabel": "Tópicos por cargo",
       "bulletsDescription": "Tópicos mais relevantes mantidos para cada cargo ou projeto.",
+      "businessLayoutLabel": "Escrever a experiência por área de negócio",
+      "businessLayoutDescription": "Um parágrafo curto por área de negócio. O resultado fica no fim do parágrafo apenas quando pode ser medido.",
+      "businessLayoutNudge": "O ajuste leve mantém suas linhas como estão, então esta opção não se aplica.",
       "bulletOptions": {
         "3": "Até 3",
         "5": "Até 5",

@@ -20,13 +20,14 @@ from app.services.bullet_selector import (
     iter_bullet_rows,
     trim_order,
 )
+from app.services.business_layout import is_laid_out
 from app.services.page_fit import (
     FILL_MIN,
     LayoutMeasurement,
     classify_fill,
     row_text_key,
 )
-from app.services.text_match import _CJK_RE, keyword_in_text
+from app.services.text_match import is_cjk_text, keyword_in_text
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +50,10 @@ MIN_ROWS = 1
 RESULT_ROW_SHARE = 0.4
 # Rows may land this far from the target row count (matches the +-1 style check).
 ROW_TOLERANCE = 1
+# Business layout: one paragraph per business, 2 to 3 lines each. A paragraph count is
+# the entry's target lines over PARAGRAPH_LINES (2.5, the middle of 2 to 3).
+PARAGRAPH_LINES = 2.5
+PARAGRAPH_MAX_LINES = 3
 
 # Used when the page has no measurement to learn from.
 DEFAULT_LINE_UNITS = {False: 16, True: 36}
@@ -62,14 +67,6 @@ _PRESENT_RE = re.compile(
     re.IGNORECASE,
 )
 _WORK_PATH_RE = re.compile(r"^workExperience\[(\d+)\]\.description$")
-
-
-def is_cjk_text(text: str) -> bool:
-    """True when more than 30% of the non-space characters are CJK (as the probe)."""
-    chars = [c for c in text if not c.isspace()]
-    if not chars:
-        return False
-    return sum(1 for c in chars if _CJK_RE.match(c)) / len(chars) > 0.3
 
 
 def count_units(text: str, cjk: bool) -> int:
@@ -143,6 +140,10 @@ class ContentBudget:
     entries: tuple[EntryBudget, ...] = ()
     drops: tuple[BulletKey, ...] = ()  # bullets to drop first (40% rule)
     line_units: dict[bool, int] = field(default_factory=dict)  # cjk -> units per line
+    # Work entries are written as business paragraphs (one row per business, the
+    # result at the end of the paragraph): "rows" below then mean paragraphs, no result
+    # rows are asked for and a paragraph may take PARAGRAPH_MAX_LINES lines.
+    business_layout: bool = False
 
     @property
     def shortfall_lines(self) -> int:
@@ -165,7 +166,7 @@ class ContentBudget:
         return drop_bullets(data, list(self.drops)) if self.drops else data
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        result: dict[str, Any] = {
             "target_pages": self.target_pages,
             "status": self.status,
             "pages": self.pages,
@@ -178,6 +179,9 @@ class ContentBudget:
             "drops": [bullet_path(*key) for key in self.drops],
             "entries": [item.to_dict() for item in self.entries],
         }
+        if self.business_layout:
+            result["business_layout"] = True
+        return result
 
 
 @dataclass
@@ -438,6 +442,17 @@ def _allocate_add(
     return result, remaining
 
 
+def paragraph_count(lines: int) -> int:
+    """Business paragraphs that fill ``lines`` display lines (2 to 3 lines each, so
+    2.5 on average; at least one). 1 line is 1 paragraph, 4 lines 2, 10 lines 4."""
+    return max(MIN_ROWS, math.floor(lines / PARAGRAPH_LINES + 0.5))
+
+
+def _work_laid_out(work: _Work) -> bool:
+    """True when the entry already is business paragraphs (all plain, no arrows)."""
+    return is_laid_out({"description": work.rows, "descriptionStyles": work.styles})
+
+
 def _wanted_result_rows(work: _Work, target_rows: int, text_format: bool) -> int:
     existing = work.result_count
     if not text_format or target_rows < 2:
@@ -456,8 +471,13 @@ def _entry_budget(
     text_format: bool,
     dropped: tuple[int, ...],
     result_rows: int | None = None,
+    business_layout: bool = False,
 ) -> EntryBudget:
     units = work.line_units
+    if business_layout:
+        # One paragraph per business: the row count follows from the line target.
+        target_rows = paragraph_count(target_lines)
+        result_rows = 0
     target_rows = max(MIN_ROWS, target_rows)
     if result_rows is None:
         result_rows = _wanted_result_rows(work, target_rows, text_format)
@@ -475,8 +495,9 @@ def _entry_budget(
         result_rows=result_rows,
         cjk=work.cjk,
         line_units=units,
-        action_max_units=units * ACTION_MAX_LINES,
-        result_max_units=units * RESULT_MAX_LINES,
+        action_max_units=units
+        * (PARAGRAPH_MAX_LINES if business_layout else ACTION_MAX_LINES),
+        result_max_units=0 if business_layout else units * RESULT_MAX_LINES,
         weight=round(work.weight, 3),
         dropped_rows=dropped,
     )
@@ -501,6 +522,7 @@ def plan_budget(
     job_keywords: dict[str, Any] | None = None,
     description_format: str = "bullet",
     adjust_lines: int = 0,
+    business_layout: bool = False,
 ) -> ContentBudget:
     """Plan each work entry's length from one measured render.
 
@@ -518,6 +540,12 @@ def plan_budget(
 
     In the text format, entries without a result row are marked ``restructure`` (split
     sentences into an action row plus a result row) when nothing else changes them.
+
+    With ``business_layout`` every entry is planned as business paragraphs instead: no
+    result rows are asked for, a row may take ``PARAGRAPH_MAX_LINES`` lines, the row
+    target is the line target over ``PARAGRAPH_LINES`` (``paragraph_count``), and an
+    entry that is not paragraphs yet is marked ``restructure`` when nothing else
+    changes it. Entries already written as paragraphs stay ``keep``.
     """
     text_format = description_format == "text"
     scores = scores if scores is not None else _keyword_scores(data, job_keywords)
@@ -595,6 +623,11 @@ def plan_budget(
         rows = len(work.rows)
         lines = work.total_lines
         dropped_rows = tuple(sorted(dropped_by_entry.get(work.index, [])))
+        common: dict[str, Any] = {
+            "text_format": text_format,
+            "dropped": dropped_rows,
+            "business_layout": business_layout,
+        }
         if need < 0 and cut.get(work.index, 0) > 0:
             taken = cut[work.index]
             shorten = sum(max(0, n - 1) for n in work.lines)
@@ -605,8 +638,7 @@ def plan_budget(
                     mode="condense",
                     target_rows=rows - removed,
                     target_lines=lines - taken,
-                    text_format=text_format,
-                    dropped=dropped_rows,
+                    **common,
                 )
             )
         elif need > 0 and added.get(work.index, (0, 0))[1] > 0:
@@ -617,11 +649,22 @@ def plan_budget(
                     mode="expand",
                     target_rows=rows + new_rows,
                     target_lines=lines + new_lines,
-                    text_format=text_format,
-                    dropped=dropped_rows,
+                    **common,
                 )
             )
-        elif text_format and work.result_count == 0 and rows >= 1:
+        elif business_layout and rows >= 1 and not _work_laid_out(work):
+            entries.append(
+                _entry_budget(
+                    work,
+                    mode="restructure",
+                    target_rows=rows,
+                    target_lines=lines,
+                    **common,
+                )
+            )
+        elif (
+            not business_layout and text_format and work.result_count == 0 and rows >= 1
+        ):
             wanted = max(1, round(rows * RESULT_ROW_SHARE))
             entries.append(
                 _entry_budget(
@@ -629,9 +672,8 @@ def plan_budget(
                     mode="restructure",
                     target_rows=rows + wanted,
                     target_lines=lines,
-                    text_format=text_format,
-                    dropped=dropped_rows,
                     result_rows=wanted,
+                    **common,
                 )
             )
         else:
@@ -641,8 +683,7 @@ def plan_budget(
                     mode="keep",
                     target_rows=rows,
                     target_lines=lines,
-                    text_format=text_format,
-                    dropped=dropped_rows,
+                    **common,
                 )
             )
 
@@ -659,6 +700,7 @@ def plan_budget(
         entries=tuple(entries),
         drops=tuple(drops),
         line_units=line_units,
+        business_layout=business_layout,
     )
 
 
@@ -695,26 +737,32 @@ def budget_suggestions(budget: ContentBudget) -> list[str]:
     return notes
 
 
-def _mode_line(entry: EntryBudget, text_format: bool) -> str:
+def _mode_line(
+    entry: EntryBudget, text_format: bool, business_layout: bool = False
+) -> str:
     unit = entry.unit
+    rows_word = "paragraphs" if business_layout else "rows"
     parts = [
         f"{entry.path} | {entry.label} | {entry.mode.upper()}",
         f"now {entry.current_rows} rows, {entry.current_lines} lines",
     ]
     if entry.mode != "keep":
         parts.append(
-            f"target {entry.target_rows} rows ({entry.min_rows} to {entry.max_rows}),"
-            f" about {entry.target_lines} lines"
+            f"target {entry.target_rows} {rows_word} ({entry.min_rows} to "
+            f"{entry.max_rows}), about {entry.target_lines} lines"
         )
-    parts.append(
-        f"action row at most {entry.action_max_units} {unit}"
-        + (
-            f", result row at most {entry.result_max_units} {unit}"
-            if text_format
-            else ""
+    if business_layout:
+        parts.append(f"paragraph at most {entry.action_max_units} {unit}")
+    else:
+        parts.append(
+            f"action row at most {entry.action_max_units} {unit}"
+            + (
+                f", result row at most {entry.result_max_units} {unit}"
+                if text_format
+                else ""
+            )
         )
-    )
-    if text_format and entry.result_rows:
+    if text_format and not business_layout and entry.result_rows:
         parts.append(f"{entry.result_rows} result row(s)")
     if entry.dropped_rows:
         parts.append("least relevant rows already removed")
@@ -757,27 +805,38 @@ def render_budget_block(
         "words for every other language. One line holds about "
         f"{budget.line_units.get(False, DEFAULT_LINE_UNITS[False])} words or "
         f"{budget.line_units.get(True, DEFAULT_LINE_UNITS[True])} characters. "
-        f"An action row may take at most {ACTION_MAX_LINES} lines. "
         + (
-            'A result row ("-> ...") takes at most '
-            f"{RESULT_MAX_LINES} line and holds only the outcome of the action row "
-            "above it."
-            if budget.text_format
-            else ""
+            f"A paragraph (one row) may take at most {PARAGRAPH_MAX_LINES} lines."
+            if budget.business_layout
+            else f"An action row may take at most {ACTION_MAX_LINES} lines. "
+            + (
+                'A result row ("-> ...") takes at most '
+                f"{RESULT_MAX_LINES} line and holds only the outcome of the action row "
+                "above it."
+                if budget.text_format
+                else ""
+            )
         )
+    )
+    # Result rows ("-> ...") only exist in the text format and never with paragraphs.
+    result_rows = budget.text_format and not budget.business_layout
+    together = (
+        "" if budget.business_layout else "; action rows and result rows count together"
     )
     lines.append("Work entries:")
     for entry in budget.entries:
-        lines.append("- " + _mode_line(entry, budget.text_format))
+        lines.append(
+            "- " + _mode_line(entry, budget.text_format, budget.business_layout)
+        )
     if agent_mode:
         lines.append(
             "How to apply it: in resume_data, write every work entry's "
             '"description" list with the row count the work history above gives '
-            "for it (plus or minus one; action rows and result rows count "
-            "together), and keep descriptionStyles the same length as description"
+            f"for it (plus or minus one{together}), and keep descriptionStyles the "
+            "same length as description"
             + (
                 ', with "result" for a result row (or start the row with "-> ").'
-                if budget.text_format
+                if result_rows
                 else "."
             )
             + " Leave KEEP entries as they are."
@@ -785,16 +844,16 @@ def render_budget_block(
     elif create_mode:
         lines.append(
             'How to apply it: write every work entry\'s "description" list with the '
-            "row count the work history above gives for it (plus or minus one; action "
-            "rows and result rows count together)"
-            + (', a result row starting with "-> ".' if budget.text_format else ".")
+            "row count the work history above gives for it (plus or minus one"
+            f"{together})"
+            + (', a result row starting with "-> ".' if result_rows else ".")
         )
     else:
         lines.append(
             "How to apply it: for every entry that is not KEEP, send ONE change with "
             'action "rewrite_rows" on that entry\'s description path. Its value is the '
             "complete list of rows for the entry, in order"
-            + (', result rows starting with "-> ".' if budget.text_format else ".")
+            + (', result rows starting with "-> ".' if result_rows else ".")
             + " Leave KEEP entries and every other field alone."
         )
     modes = {e.mode for e in active}
@@ -820,7 +879,9 @@ def render_budget_block(
                 "Company, title, location and dates never change. Do not add the "
                 "tools you mention to Skills."
             )
-    if "restructure" in modes or (budget.text_format and (active or create_mode)):
+    if budget.business_layout:
+        lines.extend(business_layout_rules(create_mode=create_mode))
+    elif "restructure" in modes or (budget.text_format and (active or create_mode)):
         lines.append(
             "RESTRUCTURE: where a row holds an action and its outcome, split it into "
             'an action row and a result row that starts with "-> ". Do not repeat the '
@@ -830,11 +891,55 @@ def render_budget_block(
     return "\n".join(lines)
 
 
+def business_layout_rules(*, create_mode: bool) -> list[str]:
+    """The prompt rules for business paragraphs (English: the model reads them, the
+    resume itself is written in the output language).
+
+    The result marker is `` -> `` on purpose: a model cannot be trusted to type two
+    full-width spaces, so ``business_layout.layout_rows`` turns the marker into the
+    real separator after the answer comes back.
+    """
+    rules = [
+        "BUSINESS LAYOUT: write each work entry as short paragraphs, one paragraph per "
+        "business or project. One paragraph is one row of the entry's description "
+        f"list and takes 2 to {PARAGRAPH_MAX_LINES} lines. Do not write a summary "
+        'paragraph or a heading row, and do not start a row with "- " or "-> ". '
+        "This layout replaces every earlier instruction about action rows and result "
+        'rows (including a result row that starts with "-> ").',
+        "Say what was done first. Only when that work has a result that can be "
+        'measured, end the same paragraph with " -> " followed by the result (type '
+        "the marker exactly; it is turned into a full stop and a wide gap after you "
+        "answer). Work that cannot be measured has no result part: do not force one.",
+        "Never write a source or evidence row, a source in parentheses, or a separate "
+        'row that starts with "->". The result stays in the same paragraph.',
+    ]
+    if create_mode:
+        rules.append(
+            "Businesses, numbers and results may be invented, but give a result part "
+            "only to work that can be measured. Never copy names, companies or numbers "
+            "from the style sample."
+        )
+    else:
+        rules.append(
+            "Use only businesses, tools and numbers this entry already contains. When "
+            "the entry states no result for a piece of work, write no result part for "
+            "it: never add one."
+        )
+    return rules
+
+
 def render_style_caps(budget: ContentBudget) -> str:
     """Per-row length caps for the writing loop's style rule. The loop only rewrites
     existing rows, so only the caps matter, not the row counts."""
     words = budget.line_units.get(False, DEFAULT_LINE_UNITS[False])
     chars = budget.line_units.get(True, DEFAULT_LINE_UNITS[True])
+    if budget.business_layout:
+        return (
+            f"Length caps: one line holds about {words} words or {chars} characters. "
+            f"A paragraph stays within {PARAGRAPH_MAX_LINES * words} words "
+            f"({PARAGRAPH_MAX_LINES * chars} characters for Chinese, Japanese or "
+            "Korean)."
+        )
     text = (
         f"Length caps: one line holds about {words} words or {chars} characters. "
         f"An action row stays within {ACTION_MAX_LINES * words} words "

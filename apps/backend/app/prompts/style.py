@@ -11,6 +11,10 @@ To add a new sample:
    Experience entries are "Title, Company, Location" followed by a date line,
    then "- " bullets; continuation lines must be indented and start with no
    dash. Skills lines use "Label: a, b" or "Label：a、b" to render as a group.
+   A sample for the "business paragraph" switch (see ``resume_backend_agent_business``)
+   writes one "- " row per business instead: what was done, then (only for work that
+   can be measured) a full stop, two full-width spaces and the result, all on ONE line.
+   With the switch on, the generated rows show as plain paragraphs without the "- ".
 2. Add a ``StyleSample(id=..., label=..., language=..., text=...)`` entry to
    ``STYLE_SAMPLES``. ``id`` must be unique and match ``^[A-Za-z0-9_-]+$``.
 3. ``app/services/style_profile.py::compute_style_profile`` must be able to
@@ -79,12 +83,59 @@ GitHub Actions
 """
 
 
+# Business-paragraph sample: each "- " row is ONE paragraph about one business (no
+# summary row, no heading row, no source rows). A paragraph says what was done and,
+# only when the work can be measured, ends with its result after a full stop and two
+# full-width spaces (\u3000\u3000, written as escapes so editors cannot swallow them;
+# the string is an ordinary literal, so Python turns them into the real characters).
+# Keep every row on a single line: a wrapped continuation line is stripped, which
+# would drop a full-width space at the wrap. 2 of the 6 paragraphs carry a result (and
+# digits), so the quantified ratio stays under 0.5 and picking this sample does not
+# ask for a number in every row.
+resume_backend_agent_business = """
+林子墨
+上海 · zimo.lin@example.com
+github.com/zimo-lin-dev
+
+个人简介
+后端与 Agent 工程师，6 年经验，主要做手机自动化、设备任务调度和数据采集系统。在云岚科技带领 4 人小组，负责自动化 Agent 与调度平台的研发和稳定性。
+
+工作经历
+后端与 Agent 工程师，云岚科技，上海
+2021 年 4 月至今
+- 负责开发手机自动化 Agent，支持账号登录、内容发布、互动等任务。通过状态识别、动态规划和异常恢复，减少人工操作。\u3000\u3000在模拟的 1200 次任务测试中，成功率从 78% 提升至 93%。
+- 参与开发管理 1000 余台手机的任务调度系统，实现任务分发、并发执行和故障恢复。使用 Redis 和分布式锁解决任务重复执行及积压问题。\u3000\u3000模拟测试中任务吞吐量从每分钟 180 个提升至 320 个。
+- 负责 Android 应用的逆向分析，梳理登录、内容发布和消息接口的调用流程，整理接口说明，供自动化任务和风控策略使用。
+- 参与数据采集系统的开发，负责采集任务的配置、调度和结果入库，处理反爬策略变化带来的任务失败，保证数据按时产出。
+
+后端开发工程师，澄光数据，杭州
+2018 年 7 月至 2021 年 3 月
+- 负责数据采集服务的日常开发和维护，梳理各业务线的采集任务配置，统一任务的创建和下线流程。
+- 参与接口网关和任务队列的改造，补充监控告警和日志检索，协助团队处理线上问题。
+
+技能
+编程语言：Python、Go、Kotlin、SQL
+后端：FastAPI、Redis、MySQL、Celery
+Agent 与自动化：LangGraph、uiautomator2、Frida、Appium
+基础设施：Docker、Linux、Prometheus、Grafana
+
+教育背景
+计算机科学与技术学士，江南理工大学，2018
+"""
+
+
 STYLE_SAMPLES: tuple[StyleSample, ...] = (
     StyleSample(
         id="senior_fullstack_zh",
         label="高级全栈工程师（中文）",
         language="zh",
         text=resume_senior_software,
+    ),
+    StyleSample(
+        id="backend_agent_business_zh",
+        label="后端与 Agent 工程师（中文，按业务分段）",
+        language="zh",
+        text=resume_backend_agent_business,
     ),
 )
 

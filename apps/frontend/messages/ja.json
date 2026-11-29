@@ -826,6 +826,9 @@
       },
       "bulletsLabel": "職歴ごとの箇条書き数",
       "bulletsDescription": "職歴・プロジェクトごとに残す関連性の高い箇条書きの数。",
+      "businessLayoutLabel": "職歴を事業ごとの段落で書く",
+      "businessLayoutDescription": "事業ごとに短い段落にまとめ、成果は測定できる業務の段落末にだけ書きます。",
+      "businessLayoutNudge": "軽い調整では行を書き換えないため、この設定は適用されません。",
       "bulletOptions": {
         "3": "最大3",
         "5": "最大5",

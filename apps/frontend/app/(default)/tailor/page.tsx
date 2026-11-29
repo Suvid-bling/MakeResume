@@ -32,8 +32,12 @@ import {
   DEFAULT_TAILOR_LENGTH,
   TAILOR_BULLET_CAPS,
   TAILOR_PAGE_LIMITS,
+  buildBusinessLayoutOption,
   buildPreviewLengthOptions,
+  isBusinessLayoutAvailable,
+  readBusinessLayout,
   readTailorLength,
+  writeBusinessLayout,
   writeTailorLength,
   type TailorBulletCap,
   type TailorLengthSettings,
@@ -48,6 +52,7 @@ import {
 } from '@/lib/api/config';
 import { getPreviewErrorMessage } from '@/lib/utils/preview-error';
 import { Dropdown } from '@/components/ui/dropdown';
+import { ToggleSwitch } from '@/components/ui/toggle-switch';
 import { useStatusCache } from '@/lib/context/status-cache';
 import { ListNumbers, SpinnerGap } from '@phosphor-icons/react';
 import { useTranslations } from '@/lib/i18n';
@@ -132,6 +137,17 @@ export default function TailorPage() {
     setTailorLength(next);
     writeTailorLength(next);
   };
+  // Write each job as business paragraphs; loaded from storage after mount.
+  const [businessLayout, setBusinessLayout] = useState(false);
+  useEffect(() => {
+    setBusinessLayout(readBusinessLayout());
+  }, []);
+  const updateBusinessLayout = (enabled: boolean) => {
+    setBusinessLayout(enabled);
+    writeBusinessLayout(enabled);
+  };
+  // Saved on, and the chosen mode rewrites rows (Light nudge does not).
+  const businessLayoutOn = businessLayout && isBusinessLayoutAvailable(selectedPromptId);
   const [missingDiffError, setMissingDiffError] = useState<string | null>(null);
 
   // Elapsed timer for long operations
@@ -380,6 +396,7 @@ export default function TailorPage() {
         DEFAULT_TEMPLATE_SETTINGS;
       const result = await previewImproveResume(resumeId, jobId, selectedPromptId, {
         ...buildPreviewLengthOptions(tailorLength, toPageFitSettings(templateSettings, locale)),
+        ...buildBusinessLayoutOption(businessLayout, selectedPromptId),
         progressId,
         ...(selectedPromptId === 'create' && selectedStyleId
           ? { styleSampleId: selectedStyleId }
@@ -849,6 +866,18 @@ export default function TailorPage() {
             />
           </div>
 
+          <ToggleSwitch
+            checked={businessLayoutOn}
+            onCheckedChange={updateBusinessLayout}
+            label={t('tailor.length.businessLayoutLabel')}
+            description={
+              isBusinessLayoutAvailable(selectedPromptId)
+                ? t('tailor.length.businessLayoutDescription')
+                : t('tailor.length.businessLayoutNudge')
+            }
+            disabled={isLoading || !isBusinessLayoutAvailable(selectedPromptId)}
+          />
+
           <div className="space-y-2">
             <Label htmlFor="job-description">{t('tailor.pasteJobDescription')}</Label>
             <div className="relative">
@@ -916,7 +945,8 @@ export default function TailorPage() {
                 selectedPromptId !== 'create' &&
                 (tailorLength.maxPages != null || tailorLength.maxBulletsPerEntry != null)
               }
-              withRewrite={selectedPromptId !== 'nudge'}
+              withRewrite={selectedPromptId !== 'nudge' && !businessLayoutOn}
+              withCritique={!businessLayoutOn}
               steps={
                 selectedPromptId === 'create'
                   ? ['keywords', 'tailor', 'critique', 'rewrite', 'verify']

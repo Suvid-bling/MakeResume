@@ -826,6 +826,9 @@
       },
       "bulletsLabel": "Bullets per role",
       "bulletsDescription": "Most relevant bullets kept for each job or project.",
+      "businessLayoutLabel": "Write jobs as business paragraphs",
+      "businessLayoutDescription": "One short paragraph per business. A result goes at the end of the paragraph only where it can be measured.",
+      "businessLayoutNudge": "Light nudge keeps your rows as they are, so this option does not apply.",
       "bulletOptions": {
         "3": "Up to 3",
         "5": "Up to 5",

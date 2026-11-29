@@ -172,6 +172,8 @@ class LengthPlan:
     pages_before: int | None = None
     fill_before: float | None = None
     renders: int = 0
+    # Work entries are written as business paragraphs (see ``business_layout``).
+    business_layout: bool = False
 
     @property
     def planned_data(self) -> dict[str, Any]:
@@ -188,6 +190,25 @@ class LengthPlan:
         return render_budget_block(budget)
 
 
+def _unmeasured_budget(
+    data: dict[str, Any],
+    scores: dict[BulletKey, float] | None,
+    job_keywords: dict[str, Any],
+    description_format: str,
+    business_layout: bool,
+) -> ContentBudget:
+    """A budget with no page target and no render: every entry keeps its length."""
+    return plan_budget(
+        data,
+        LayoutMeasurement(pages=0, last_page_fill=0.0),
+        None,
+        scores=scores,
+        job_keywords=job_keywords,
+        description_format=description_format,
+        business_layout=business_layout,
+    )
+
+
 async def plan_length(
     data: dict[str, Any],
     *,
@@ -198,6 +219,7 @@ async def plan_length(
     job_description: str,
     scores: dict[BulletKey, float] | None = None,
     drop_skills: bool = True,
+    business_layout: bool = False,
 ) -> LengthPlan:
     """Probe ``data``, drop what the page target needs, plan the content budget.
 
@@ -206,17 +228,18 @@ async def plan_length(
     that fails or runs out of time leaves the plan without a budget, so the flow
     carries on exactly as it did before length fitting existed. ``drop_skills`` False
     keeps technical skills out of the drop order (create mode writes its own skills).
+
+    ``business_layout`` always plans a budget (the paragraph rules ride in it), with no
+    page target and when the page cannot be measured too: then the lengths stay as they
+    are and only the paragraph rules apply.
     """
-    plan = LengthPlan(target_pages, description_format, data)
+    plan = LengthPlan(
+        target_pages, description_format, data, business_layout=business_layout
+    )
     if target_pages is None or page_fit is None:
-        if description_format == "text":
-            plan.budget = plan_budget(
-                data,
-                LayoutMeasurement(pages=0, last_page_fill=0.0),
-                None,
-                scores=scores,
-                job_keywords=job_keywords,
-                description_format=description_format,
+        if description_format == "text" or business_layout:
+            plan.budget = _unmeasured_budget(
+                data, scores, job_keywords, description_format, business_layout
             )
         return plan
 
@@ -227,6 +250,10 @@ async def plan_length(
         logger.warning(
             "Content budget skipped; the resume could not be measured: %s", e
         )
+        if business_layout:
+            plan.budget = _unmeasured_budget(
+                data, scores, job_keywords, description_format, business_layout
+            )
         return plan
     plan.renders = 1
     plan.pages_before = layout.pages
@@ -257,6 +284,7 @@ async def plan_length(
         scores=scores,
         job_keywords=job_keywords,
         description_format=description_format,
+        business_layout=business_layout,
     )
     logger.info(
         "Content budget: status=%s pages=%d fill=%.2f delta_lines=%d dropped=%d "
@@ -459,6 +487,7 @@ async def run_tailor_length_fit(
             target,
             job_keywords=job_keywords,
             description_format=plan.description_format,
+            business_layout=plan.business_layout,
         )
         if budget.status == "fit" or not (budget.budgeted_paths() or budget.drops):
             return None
@@ -480,7 +509,11 @@ async def run_tailor_length_fit(
             logger.warning("Length-fit rewrite failed, keeping the best version: %s", e)
             return None
         accepted = accept_rewrite_rows(
-            work, rewrites_from_changes(diff.changes), budget, master=master
+            work,
+            rewrites_from_changes(diff.changes),
+            budget,
+            master=master,
+            business_layout=plan.business_layout,
         )
         if accepted.data == request.data:
             return None

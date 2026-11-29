@@ -72,3 +72,27 @@ export function buildPreviewLengthOptions(
     ...(pageFit.descriptionFormat === 'text' ? { descriptionFormat: 'text' as const } : {}),
   };
 }
+
+export const BUSINESS_LAYOUT_STORAGE_KEY = 'tailor_business_layout';
+
+/** Saved choice of "write each job as business paragraphs"; off unless saved on. */
+export function readBusinessLayout(): boolean {
+  return safeStorage.get(BUSINESS_LAYOUT_STORAGE_KEY) === 'true';
+}
+
+export function writeBusinessLayout(enabled: boolean): void {
+  safeStorage.set(BUSINESS_LAYOUT_STORAGE_KEY, enabled ? 'true' : 'false');
+}
+
+/** Light nudge never rewrites rows, so the business layout does nothing there. */
+export function isBusinessLayoutAvailable(promptId: string | null | undefined): boolean {
+  return promptId !== 'nudge';
+}
+
+/** Preview request option for the business layout; nothing is sent when it is off or unavailable. */
+export function buildBusinessLayoutOption(
+  enabled: boolean,
+  promptId: string | null | undefined
+): { businessLayout?: true } {
+  return enabled && isBusinessLayoutAvailable(promptId) ? { businessLayout: true } : {};
+}

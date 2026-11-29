@@ -273,3 +273,112 @@ async def test_queue_endpoint_rejects_create_prompt_id(
             },
         )
     assert resp.status_code == 400
+
+
+def _marked_draft() -> dict[str, Any]:
+    """A draft as a model writes it for the business layout: ` -> ` before a result,
+    a stray result row and a source row that the code must fold or drop."""
+    draft = _created_draft()
+    draft["workExperience"][0]["description"] = [
+        "负责任务调度系统，使用 Redis 分布式锁解决重复执行 -> 吞吐量提升 30%",
+        "-> 出处：压测报告",
+        "负责 Android 逆向分析，整理接口调用流程",
+    ]
+    draft["workExperience"][1]["description"] = ["参与数据采集系统开发"]
+    return draft
+
+
+async def _create_preview(
+    resume_id: str, job_id: str, writing: AsyncMock, generate: AsyncMock, **extra: Any
+) -> Any:
+    with (
+        patch(
+            "app.routers.resumes.extract_job_keywords",
+            new_callable=AsyncMock,
+            return_value={"role": "Senior Backend Engineer", "required_skills": ["Go"]},
+        ),
+        patch("app.routers.resumes.generate_created_content", new=generate),
+        patch("app.services.writing_loop.complete_json", new=writing),
+    ):
+        async with _client() as client:
+            return await client.post(
+                "/api/v1/resumes/improve/preview",
+                json={
+                    "resume_id": resume_id,
+                    "job_id": job_id,
+                    "prompt_id": "create",
+                    "style_sample_id": "backend_agent_business_zh",
+                    **extra,
+                },
+            )
+
+
+async def test_create_mode_business_layout_returns_plain_paragraphs_and_confirms(
+    isolated_db: Any, sample_resume: dict[str, Any]
+) -> None:
+    resume_id, job_id = await _master_and_job(sample_resume)
+    writing = AsyncMock(return_value={"bullets": []})
+    generate = AsyncMock(return_value=(_marked_draft(), []))
+
+    resp = await _create_preview(
+        resume_id, job_id, writing, generate, business_layout=True
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    work = data["resume_preview"]["workExperience"]
+
+    separator = "。\u3000\u3000"
+    assert work[0]["description"] == [
+        f"负责任务调度系统，使用 Redis 分布式锁解决重复执行{separator}吞吐量提升 30%",
+        "负责 Android 逆向分析，整理接口调用流程",
+    ]
+    assert work[0]["descriptionStyles"] == ["plain", "plain"]
+    assert work[1]["description"] == ["参与数据采集系统开发"]
+    assert "出处" not in "".join(work[0]["description"])
+
+    # The switch reached generation, with a paragraph budget; the writing pass made
+    # no AI call (the critic is the only call it removes).
+    kwargs = generate.await_args.kwargs
+    assert kwargs["business_layout"] is True
+    assert kwargs["budget"].business_layout is True
+    assert writing.await_count == 0
+
+    async with _client() as client:
+        with patch(
+            "app.routers.resumes.generate_resume_title",
+            new_callable=AsyncMock,
+            return_value="Senior Backend Engineer - Nimbus",
+        ):
+            confirm = await client.post(
+                "/api/v1/resumes/improve/confirm",
+                json={
+                    "resume_id": resume_id,
+                    "job_id": job_id,
+                    "preview_id": data["preview_id"],
+                    "improved_data": data["resume_preview"],
+                    "improvements": data["improvements"],
+                },
+            )
+    assert confirm.status_code == 200, confirm.text
+    saved = await isolated_db.get_resume(confirm.json()["data"]["resume_id"])
+    saved_work = saved["processed_data"]["workExperience"]
+    assert saved_work[0]["description"] == work[0]["description"]
+    assert saved_work[0]["descriptionStyles"] == ["plain", "plain"]
+
+
+async def test_create_mode_without_the_switch_is_unchanged(
+    isolated_db: Any, sample_resume: dict[str, Any]
+) -> None:
+    resume_id, job_id = await _master_and_job(sample_resume)
+    writing = AsyncMock(return_value={"bullets": []})
+    generate = AsyncMock(return_value=(_marked_draft(), []))
+
+    resp = await _create_preview(resume_id, job_id, writing, generate)
+    assert resp.status_code == 200, resp.text
+    work = resp.json()["data"]["resume_preview"]["workExperience"]
+
+    # Old behaviour: a "-> " row is a result row, nothing is joined or dropped.
+    assert work[0]["descriptionStyles"] == ["bullet", "result", "bullet"]
+    assert "business_layout" not in generate.await_args.kwargs
+    assert "budget" not in generate.await_args.kwargs
+    assert writing.await_count == 1  # the critic still runs

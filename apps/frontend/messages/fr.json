@@ -826,6 +826,9 @@
       },
       "bulletsLabel": "Puces par poste",
       "bulletsDescription": "Puces les plus pertinentes conservées pour chaque poste ou projet.",
+      "businessLayoutLabel": "Rédiger les postes par domaine d'activité",
+      "businessLayoutDescription": "Un court paragraphe par domaine. Le résultat figure en fin de paragraphe seulement s'il est mesurable.",
+      "businessLayoutNudge": "La retouche légère conserve vos lignes telles quelles : cette option ne s'applique pas.",
       "bulletOptions": {
         "3": "Jusqu'à 3",
         "5": "Jusqu'à 5",

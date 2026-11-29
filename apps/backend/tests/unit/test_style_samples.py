@@ -67,6 +67,54 @@ def test_senior_fullstack_zh_profile_matches_known_shape() -> None:
     )
 
 
+def test_backend_agent_business_zh_profile_matches_known_shape() -> None:
+    sample = get_style_sample("backend_agent_business_zh")
+    assert sample is not None
+    assert sample.language == "zh"
+    profile = compute_style_profile(sample)
+
+    assert profile.bullets_per_entry == (4, 2)
+    assert profile.summary_sentences == 2
+    assert profile.skills_grouped is True and profile.skills_separator == "、"
+
+    # Exactly two paragraphs carry a result, after "。" and two full-width spaces.
+    with_result = [b for b in profile.sample_bullets if "。\u3000\u3000" in b]
+    assert len(with_result) == 2
+    assert all("\u3000\u3000" in b and re.search(r"\d", b) for b in with_result)
+    # The rest state no result and no digits, so the sample does not push numbers.
+    others = [b for b in profile.sample_bullets if b not in with_result]
+    assert len(others) == 4 and not any(re.search(r"\d", b) for b in others)
+    assert profile.quantified_ratio == pytest.approx(2 / 6)
+    assert profile.quantified_ratio < 0.5
+
+    # The user's two paragraphs keep their systems and numbers.
+    joined = "".join(with_result)
+    for text in (
+        "手机自动化 Agent",
+        "1200 次",
+        "78%",
+        "93%",
+        "1000 余台",
+        "180",
+        "320",
+    ):
+        assert text in joined
+    # No source rows, no result rows, no summary row.
+    assert not any(b.startswith(("出处", "->")) for b in profile.sample_bullets)
+    assert "出处" not in sample.text
+
+    for name in ("林子墨", "云岚科技", "澄光数据"):
+        assert any(name in term for term in profile.protected_terms), name
+    assert any("93%" in n for n in profile.distinctive_numbers)
+
+
+def test_the_new_sample_is_registered_after_the_old_one() -> None:
+    assert [s.id for s in STYLE_SAMPLES] == [
+        "senior_fullstack_zh",
+        "backend_agent_business_zh",
+    ]
+
+
 def test_bullet_targets_maps_proportionally_with_cap() -> None:
     sample = get_style_sample("senior_fullstack_zh")
     assert sample is not None

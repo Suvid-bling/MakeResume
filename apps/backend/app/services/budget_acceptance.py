@@ -10,8 +10,10 @@ import logging
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from typing import Any
 
+from app.services.business_layout import layout_rows
 from app.services.content_budget import ContentBudget
 from app.services.resume_preservation import (
     _ARROW_PREFIX_RE,
@@ -47,6 +49,16 @@ class AcceptanceResult:
     reverted: dict[str, str] = field(default_factory=dict)  # path -> reason
     # Rows (``workExperience[i].description[j]``) weakly grounded in the master entry.
     review_paths: list[str] = field(default_factory=list)
+
+
+def entry_indexes(paths: Iterable[str]) -> set[int]:
+    """The ``workExperience`` indexes of ``workExperience[i].description`` paths."""
+    found: set[int] = set()
+    for path in paths:
+        match = _ENTRY_PATH_RE.match(path)
+        if match is not None:
+            found.add(int(match.group(1)))
+    return found
 
 
 def rewrites_from_changes(changes: Iterable[Any]) -> dict[str, Any]:
@@ -139,6 +151,37 @@ def _weakly_grounded(row: str, reference: list[str]) -> bool:
     return match is None or match[1] < _GROUNDING_REVIEW_THRESHOLD
 
 
+# A paragraph is weakly grounded when less than this share of its text appears (in
+# order, in runs of at least _MIN_RUN characters) in the master entry's text.
+_MIN_RUN = 3
+
+
+def _paragraph_weakly_grounded(paragraph: str, reference_text: str) -> bool:
+    """True when a business paragraph is mostly not in the master entry's text.
+
+    A paragraph merges several master rows, so it is compared with the whole entry
+    (sentence by sentence, so reordering the rows costs nothing), not with one row.
+    """
+    sentences = [
+        part
+        for part in re.split(r"[。.!?！？；;\n]+", _normalized(paragraph))
+        if part.strip()
+    ]
+    reference = _normalized(reference_text)
+    if not sentences or not reference:
+        return True
+    total = sum(len(sentence) for sentence in sentences)
+    covered = 0
+    for sentence in sentences:
+        matcher = SequenceMatcher(None, sentence, reference, autojunk=False)
+        covered += sum(
+            block.size
+            for block in matcher.get_matching_blocks()
+            if block.size >= _MIN_RUN
+        )
+    return covered / max(1, total) < _GROUNDING_REVIEW_THRESHOLD
+
+
 def accept_rewrite_rows(
     source: dict[str, Any],
     rewrites: Mapping[str, Any],
@@ -146,6 +189,7 @@ def accept_rewrite_rows(
     *,
     master: dict[str, Any] | None = None,
     create_mode: bool = False,
+    business_layout: bool = False,
 ) -> AcceptanceResult:
     """Merge the ``rewrite_rows`` entries that pass their checks into a copy of ``source``.
 
@@ -164,6 +208,12 @@ def accept_rewrite_rows(
     become result rows. In normal Tailor, rows of an expanded entry whose best
     similarity to any master row is below the grounding threshold (0.45) are listed in
     ``review_paths`` for the user to check. Nothing else of an entry changes.
+
+    With ``business_layout`` the rows are business paragraphs: ``layout_rows`` turns the
+    `` -> `` result markers into the separator, folds arrow rows into the paragraph
+    above and drops source rows; every accepted row is ``plain``; the row count is the
+    budget's paragraph count +-1; and an expanded paragraph is listed for review when
+    it is mostly not found in the master entry's text.
     """
     result = AcceptanceResult(data=copy.deepcopy(source))
     entries = result.data.get("workExperience")
@@ -186,11 +236,19 @@ def accept_rewrite_rows(
             result.reverted[path] = REASON_BAD_VALUE
             continue
         rows, styles = cleaned
+        if business_layout:
+            rows = layout_rows(value)
+            if not rows:
+                result.reverted[path] = REASON_BAD_VALUE
+                continue
+            styles = ["plain"] * len(rows)
         if not plan.min_rows <= len(rows) <= plan.max_rows:
             result.reverted[path] = REASON_ROW_COUNT
             continue
         source_rows = _entry_rows(source["workExperience"][index])
-        if rows == source_rows:
+        if rows == source_rows and (
+            not business_layout or styles == entry.get("descriptionStyles")
+        ):
             continue  # nothing to merge
         reference = _master_rows(source["workExperience"][index], master)
         if not create_mode:
@@ -207,10 +265,15 @@ def accept_rewrite_rows(
         entry["descriptionStyles"] = styles
         result.accepted.append(path)
         if not create_mode and plan.mode == "expand":
+            reference_text = "\n".join(reference)
             result.review_paths.extend(
                 f"{path}[{j}]"
                 for j, row in enumerate(rows)
-                if _weakly_grounded(row, reference)
+                if (
+                    _paragraph_weakly_grounded(row, reference_text)
+                    if business_layout
+                    else _weakly_grounded(row, reference)
+                )
             )
     for path, reason in result.reverted.items():
         logger.info("rewrite_rows reverted: path=%s reason=%s", path, reason)

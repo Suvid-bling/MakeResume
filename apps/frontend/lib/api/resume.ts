@@ -295,6 +295,8 @@ export async function previewImproveResume(
     maxPages?: number;
     /** How description rows render: "text" turns on the "- " / "-> " row structure. */
     descriptionFormat?: 'bullet' | 'text';
+    /** Write each job as business paragraphs (one per business, result optional at its end). */
+    businessLayout?: boolean;
     /** Id to follow the live stages with subscribeToProgress. */
     progressId?: string;
     /** Required when promptId is "create": which style sample to write toward. */
@@ -314,6 +316,7 @@ export async function previewImproveResume(
     ...(options?.descriptionFormat !== undefined
       ? { description_format: options.descriptionFormat }
       : {}),
+    ...(options?.businessLayout !== undefined ? { business_layout: options.businessLayout } : {}),
     ...(options?.styleSampleId ? { style_sample_id: options.styleSampleId } : {}),
   });
 }

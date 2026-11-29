@@ -826,6 +826,9 @@
       },
       "bulletsLabel": "직무별 항목 수",
       "bulletsDescription": "직무 또는 프로젝트마다 유지할 가장 관련성 높은 항목 수.",
+      "businessLayoutLabel": "경력을 사업별 문단으로 작성",
+      "businessLayoutDescription": "사업별로 짧은 문단 하나를 쓰고, 측정할 수 있는 업무에만 문단 끝에 성과를 적습니다.",
+      "businessLayoutNudge": "가벼운 조정은 항목을 다시 쓰지 않으므로 이 옵션은 적용되지 않습니다.",
       "bulletOptions": {
         "3": "최대 3개",
         "5": "최대 5개",

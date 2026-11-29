@@ -826,6 +826,9 @@
       },
       "bulletsLabel": "每段经历的要点数",
       "bulletsDescription": "每份工作或项目保留的最相关要点数量。",
+      "businessLayoutLabel": "按业务分段写经历",
+      "businessLayoutDescription": "每个业务写成一小段，只有能衡量结果的工作才在段末写成效。",
+      "businessLayoutNudge": "轻度润色不会重写经历，此选项不适用。",
       "bulletOptions": {
         "3": "最多 3 条",
         "5": "最多 5 条",

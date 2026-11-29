@@ -826,6 +826,9 @@
       },
       "bulletsLabel": "Puntos por puesto",
       "bulletsDescription": "Puntos más relevantes que se conservan por empleo o proyecto.",
+      "businessLayoutLabel": "Redactar la experiencia por áreas de negocio",
+      "businessLayoutDescription": "Un párrafo breve por área de negocio. El resultado va al final del párrafo solo si se puede medir.",
+      "businessLayoutNudge": "El retoque ligero no reescribe las filas, así que esta opción no se aplica.",
       "bulletOptions": {
         "3": "Hasta 3",
         "5": "Hasta 5",

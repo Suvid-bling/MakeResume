@@ -876,6 +876,10 @@ class ImproveResumeRequest(BaseModel):
     # How description rows render in the resume being tailored. "text" turns on the
     # "- " / "-> " row structure in the content budget, with or without page_fit.
     description_format: Literal["bullet", "text"] = "bullet"
+    # Write each work entry as business paragraphs (one paragraph per business, the
+    # result optional at its end) instead of one row per sentence. Off = unchanged
+    # behaviour. Ignored by Light nudge, which never rewrites rows.
+    business_layout: bool = False
     # Client-chosen id for GET /resumes/improve/progress/{id} (live stages).
     progress_id: str | None = Field(None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     # Required when prompt_id == "create": which style sample to write toward.

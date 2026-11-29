@@ -58,6 +58,8 @@ interface TailorProgressProps {
   withSelection: boolean;
   /** The run rewrites weak lines (every mode except Light nudge). */
   withRewrite: boolean;
+  /** The run critiques the writing with the AI (false for business paragraphs: code rules only). */
+  withCritique?: boolean;
   /** Only part of the pipeline runs (e.g. Improve writing in the Builder). */
   steps?: TailorStep[];
 }
@@ -68,11 +70,15 @@ export function TailorProgress({
   elapsed,
   withSelection,
   withRewrite,
+  withCritique = true,
   steps,
 }: TailorProgressProps) {
   const { t } = useTranslations();
   const visible = (steps ?? STEPS).filter(
-    (step) => (step !== 'select' || withSelection) && (step !== 'rewrite' || withRewrite)
+    (step) =>
+      (step !== 'select' || withSelection) &&
+      (step !== 'rewrite' || withRewrite) &&
+      (step !== 'critique' || withCritique)
   );
   const step = stage ? STAGE_TO_STEP[stage] : undefined;
   const current = Math.max(0, step ? visible.indexOf(step) : 0);
