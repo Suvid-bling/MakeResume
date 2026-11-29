@@ -27,6 +27,9 @@ const data = {
   additional: { technicalSkills: GROUPED },
 } as ResumeData;
 
+/** Templates built on ResumeSingleColumn, which caps Skills & Awards at three rows. */
+const SINGLE_COLUMN_TEMPLATES = new Set<string>(['swiss-single', 'modern']);
+
 /** The deepest element whose text holds both strings: the row they share. */
 function rowOf(container: HTMLElement, first: string, last: string): Element {
   const matches = Array.from(container.querySelectorAll('*')).filter(
@@ -43,9 +46,14 @@ describe.each(TEMPLATE_OPTIONS.map((option) => option.id))('%s skill groups', (t
 
   it('shows every skill', () => {
     const { container } = render(<Resume resumeData={data} template={template} />);
-    for (const skill of ['PCR', 'qPCR', 'RT-PCR', 'Python', 'Excel', 'Power Query', 'Lab safety']) {
+    // Single-column templates print at most three Skills & Awards rows, so the fourth
+    // group ("Lab safety") stays in the data but is not shown.
+    const capped = SINGLE_COLUMN_TEMPLATES.has(template);
+    for (const skill of ['PCR', 'qPCR', 'RT-PCR', 'Python', 'Excel', 'Power Query']) {
       expect(container.textContent).toContain(skill);
     }
+    if (capped) expect(container.textContent).not.toContain('Lab safety');
+    else expect(container.textContent).toContain('Lab safety');
   });
 
   it('puts each group on its own row, label first', () => {

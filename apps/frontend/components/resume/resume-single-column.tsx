@@ -380,6 +380,12 @@ export const ResumeSingleColumn: React.FC<ResumeSingleColumnProps> = ({
 /**
  * Additional info section (skills, languages, certifications, awards)
  */
+/**
+ * Most rows the Skills & Awards section prints, counting skill groups, certifications
+ * and awards together. A row that wraps onto a second line still counts as one.
+ */
+export const MAX_ADDITIONAL_ROWS = 3;
+
 const AdditionalSection: React.FC<{
   additional: ResumeData['additional'];
   displayName?: string;
@@ -416,13 +422,23 @@ const AdditionalSection: React.FC<{
     awards: labels?.awards ?? 'Awards:',
   };
 
-  const hasContent =
-    skillRows.length > 0 ||
-    languages.length > 0 ||
-    certificationsTraining.length > 0 ||
-    awards.length > 0;
+  // Rows in page order: skill groups, then languages, certifications and awards. A
+  // skill group shows only its own label (no "Technical Skills" heading).
+  const rows: { label?: string; items: string[] }[] = [
+    ...skillRows.map((row) => ({
+      label: row.label ? `${row.label}:` : undefined,
+      items: row.items,
+    })),
+    ...(languages.length > 0 ? [{ label: mergedLabels.languages, items: languages }] : []),
+    ...(certificationsTraining.length > 0
+      ? [{ label: mergedLabels.certifications, items: certificationsTraining }]
+      : []),
+    ...(awards.length > 0 ? [{ label: mergedLabels.awards, items: awards }] : []),
+  ];
+  // Only the first rows are printed; the rest stay in the data (and the editor).
+  const shownRows = rows.slice(0, MAX_ADDITIONAL_ROWS);
 
-  if (!hasContent) return null;
+  if (shownRows.length === 0) return null;
 
   return (
     <div {...RESUME_SECTION} className={baseStyles['resume-section']}>
@@ -430,40 +446,14 @@ const AdditionalSection: React.FC<{
         {displayName}
       </h3>
       <div className={`${baseStyles['resume-stack']} ${baseStyles['resume-text-sm']}`}>
-        {/* One page-break unit per skill row; only the first carries the label. */}
-        {skillRows.map((row, index) => (
-          <div key={index} {...resumeItem()} className="flex items-baseline">
-            <span className="font-bold w-32 shrink-0">
-              {index === 0 ? mergedLabels.technicalSkills : null}
-            </span>
-            {row.label ? (
-              <span className="min-w-0">
-                <span className="font-bold">{row.label}: </span>
-                <TagList items={row.items} />
-              </span>
-            ) : (
-              <TagList items={row.items} />
-            )}
+        {/* Every row starts at the section's left edge, like the entries above it.
+            One page-break unit per row. */}
+        {shownRows.map((row, index) => (
+          <div key={index} {...resumeItem()} className="min-w-0">
+            {row.label && <span className="font-bold">{row.label} </span>}
+            <TagList items={row.items} />
           </div>
         ))}
-        {languages.length > 0 && (
-          <div {...resumeItem()} className="flex items-baseline">
-            <span className="font-bold w-32 shrink-0">{mergedLabels.languages}</span>
-            <TagList items={languages} />
-          </div>
-        )}
-        {certificationsTraining.length > 0 && (
-          <div {...resumeItem()} className="flex items-baseline">
-            <span className="font-bold w-32 shrink-0">{mergedLabels.certifications}</span>
-            <TagList items={certificationsTraining} />
-          </div>
-        )}
-        {awards.length > 0 && (
-          <div {...resumeItem()} className="flex items-baseline">
-            <span className="font-bold w-32 shrink-0">{mergedLabels.awards}</span>
-            <TagList items={awards} />
-          </div>
-        )}
       </div>
     </div>
   );

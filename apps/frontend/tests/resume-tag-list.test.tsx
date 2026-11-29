@@ -20,9 +20,11 @@ vi.mock('@/lib/i18n', () => ({ useTranslations: () => ({ t: (k: string) => k }) 
  * "Python, Machine Learning, Go" rather than running the items together.
  */
 
+// Three rows: the section prints at most MAX_ADDITIONAL_ROWS (3) rows, so a fourth
+// field would be cut off. Languages are never shown on the resume (<Resume> strips
+// them), so they are left out here.
 const ADDITIONAL = {
   technicalSkills: ['Python', 'Machine Learning', 'Go'],
-  languages: ['English (Native)', 'German (B2)'],
   certificationsTraining: ['AWS Certified Solutions Architect'],
   awards: ["Dean's List 2019", 'HackMIT Winner'],
 };
@@ -35,7 +37,7 @@ const TEMPLATES: [string, React.ComponentType<{ data: ResumeData }>][] = [
 ];
 
 describe.each(TEMPLATES)('%s additional info tags', (_name, Template) => {
-  it('renders every item of all four fields as its own tag', () => {
+  it('renders every item of each field as its own tag', () => {
     render(<Template data={data} />);
 
     for (const item of Object.values(ADDITIONAL).flat()) {
