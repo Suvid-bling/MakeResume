@@ -997,6 +997,8 @@
       "codes": {
         "bullet_count_mismatch": "箇条書きの数",
         "skills_not_grouped": "スキルが未グループ化",
+        "skills_too_many_rows": "スキルの行が多すぎます",
+        "heavy_row_too_close": "元の行に近すぎます",
         "sample_overlap": "サンプル文の再利用",
         "low_quantification": "数値が少ない",
         "length_drift": "長さのずれ",

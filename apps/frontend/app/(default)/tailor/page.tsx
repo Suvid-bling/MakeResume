@@ -148,6 +148,8 @@ export default function TailorPage() {
   };
   // Saved on, and the chosen mode rewrites rows (Light nudge does not).
   const businessLayoutOn = businessLayout && isBusinessLayoutAvailable(selectedPromptId);
+  // "create" and "heavy" both run the create pipeline: a style sample, its checks panel.
+  const usesStyleSample = selectedPromptId === 'create' || selectedPromptId === 'heavy';
   const [missingDiffError, setMissingDiffError] = useState<string | null>(null);
 
   // Elapsed timer for long operations
@@ -248,10 +250,10 @@ export default function TailorPage() {
     };
   }, []);
 
-  // Load style samples lazily, only once the user actually picks "create" —
-  // keeps the mode's one extra request off every tailor-page visit.
+  // Load style samples lazily, only once the user picks "create" or "heavy" —
+  // keeps the extra request off every tailor-page visit.
   useEffect(() => {
-    if (selectedPromptId !== 'create' || styleSamplesRequested.current) return;
+    if (!usesStyleSample || styleSamplesRequested.current) return;
     styleSamplesRequested.current = true;
     let cancelled = false;
 
@@ -275,7 +277,7 @@ export default function TailorPage() {
     return () => {
       cancelled = true;
     };
-  }, [selectedPromptId]);
+  }, [usesStyleSample]);
 
   const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter') e.stopPropagation();
@@ -398,9 +400,7 @@ export default function TailorPage() {
         ...buildPreviewLengthOptions(tailorLength, toPageFitSettings(templateSettings, locale)),
         ...buildBusinessLayoutOption(businessLayout, selectedPromptId),
         progressId,
-        ...(selectedPromptId === 'create' && selectedStyleId
-          ? { styleSampleId: selectedStyleId }
-          : {}),
+        ...(usesStyleSample && selectedStyleId ? { styleSampleId: selectedStyleId } : {}),
       });
       if (!isCurrent(token)) return;
 
@@ -712,7 +712,10 @@ export default function TailorPage() {
               <Dropdown
                 label={t('tailor.selectResume')}
                 description={t('tailor.selectResumeDescription')}
-                options={masters.map((m) => ({ id: m.resume_id, label: masterLabel(m) }))}
+                options={masters.map((m) => ({
+                  id: m.resume_id,
+                  label: masterLabel(m),
+                }))}
                 value={masterResumeId ?? ''}
                 onChange={setMasterResumeId}
                 disabled={isLoading || promptLoading || showDiffModal}
@@ -783,13 +786,13 @@ export default function TailorPage() {
             />
           </div>
 
-          <FadePresence show={selectedPromptId === 'heavy'}>
-            <Alert tone="warning">{t('tailor.heavyWarning')}</Alert>
-          </FadePresence>
-
-          <FadePresence show={selectedPromptId === 'create'}>
+          <FadePresence show={usesStyleSample}>
             <div className="space-y-3 border border-ink bg-white p-4 shadow-sw-nested">
-              <Alert tone="warning">{t('tailor.createWarning')}</Alert>
+              <Alert tone="warning">
+                {selectedPromptId === 'heavy'
+                  ? t('tailor.heavyWarning')
+                  : t('tailor.createWarning')}
+              </Alert>
 
               {styleSamplesError ? (
                 <Alert tone="error">{t('tailor.styleSamples.error')}</Alert>
@@ -942,13 +945,13 @@ export default function TailorPage() {
               stage={progressStage}
               elapsed={elapsed}
               withSelection={
-                selectedPromptId !== 'create' &&
+                !usesStyleSample &&
                 (tailorLength.maxPages != null || tailorLength.maxBulletsPerEntry != null)
               }
               withRewrite={selectedPromptId !== 'nudge' && !businessLayoutOn}
               withCritique={!businessLayoutOn}
               steps={
-                selectedPromptId === 'create'
+                usesStyleSample
                   ? ['keywords', 'tailor', 'critique', 'rewrite', 'verify']
                   : undefined
               }
@@ -993,7 +996,7 @@ export default function TailorPage() {
           }
           resume={pendingResult?.data?.resume_preview as ResumeData | undefined}
           keywordPanel={
-            selectedPromptId === 'create' ? (
+            usesStyleSample ? (
               <CreateCheckPanel checks={pendingResult?.data?.create_checks ?? []} />
             ) : atsResult && pendingResult?.data?.preview_id ? (
               <KeywordForcingPanel

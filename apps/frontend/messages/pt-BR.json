@@ -997,6 +997,8 @@
       "codes": {
         "bullet_count_mismatch": "Número de tópicos",
         "skills_not_grouped": "Habilidades não agrupadas",
+        "skills_too_many_rows": "Linhas de habilidades demais",
+        "heavy_row_too_close": "Linha parecida com a original",
         "sample_overlap": "Texto da amostra reutilizado",
         "low_quantification": "Poucos números",
         "length_drift": "Variação de tamanho",

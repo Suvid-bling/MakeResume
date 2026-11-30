@@ -799,7 +799,7 @@
       },
       "heavy": {
         "label": "深度改写",
-        "description": "改写每一条要点和摘要。改动越大，出现不实内容的风险越高，请逐行检查。"
+        "description": "按职位描述的业务场景和技术栈改写每条工作和项目要点，公司名、职位名和项目名保持不变。细节和数字为虚构，请逐行检查。"
       },
       "create": {
         "label": "直接生成（模拟）",
@@ -945,7 +945,7 @@
       "reviewHint": "???????????????????????????",
       "reviewRow": "{entry}?? {line} ?"
     },
-    "heavyWarning": "深度改写改动较大，更可能写出你没做过的事。保存前请逐行检查。",
+    "heavyWarning": "深度改写会按职位描述虚构业务细节、数字和成果，也可能写出你没用过的工具。公司名、职位名和项目名保持不变。保存前请逐行检查。",
     "createWarning": "直接生成模式会编写一份模拟简历：个人简介、职位名、工作经历要点和技能都是根据职位描述生成的，并非你的真实经历。请仅用于模拟练习，不要作为真实简历使用。",
     "progress": {
       "title": "正在处理你的简历",
@@ -997,6 +997,8 @@
       "codes": {
         "bullet_count_mismatch": "要点数量",
         "skills_not_grouped": "技能未分组",
+        "skills_too_many_rows": "技能行数过多",
+        "heavy_row_too_close": "要点与原文过于接近",
         "sample_overlap": "复用了样例内容",
         "low_quantification": "量化不足",
         "length_drift": "长度偏差",

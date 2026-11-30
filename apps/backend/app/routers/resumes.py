@@ -43,7 +43,7 @@ from app.preview import (
     resume_fingerprint,
 )
 from app.prompts import DEFAULT_IMPROVE_PROMPT_ID, IMPROVE_PROMPT_OPTIONS
-from app.prompts.style import get_style_sample
+from app.prompts.style import STYLE_SAMPLES, StyleSample, get_style_sample
 from app.schemas import (
     ATSScore,
     ATSScoreRecord,
@@ -1346,6 +1346,28 @@ async def get_render_draft(token: str) -> dict[str, Any]:
     return {"data": {"processed_resume": data}}
 
 
+# Tailor modes that write the whole resume in the create pipeline. They only exist as
+# preview + confirm: nothing is saved before the user has seen the generated text.
+CREATE_FLOW_PROMPT_IDS = frozenset({"create", "heavy"})
+
+
+def _resolve_style_sample(
+    request: ImproveResumeRequest, language: str, prompt_id: str
+) -> StyleSample | None:
+    """The style sample a create-pipeline mode writes toward.
+
+    Create needs the sample the user picked. Heavy takes the picked one too, else the
+    first sample written in the content language (its tone and row length only).
+    """
+    if request.style_sample_id:
+        return get_style_sample(request.style_sample_id)
+    if prompt_id == "heavy":
+        return next(
+            (s for s in STYLE_SAMPLES if s.language == language), STYLE_SAMPLES[0]
+        )
+    return None
+
+
 @router.post("/improve/preview", response_model=ImproveResumeResponse)
 async def improve_resume_preview_endpoint(
     request: ImproveResumeRequest,
@@ -1366,16 +1388,16 @@ async def improve_resume_preview_endpoint(
     language = get_content_language()
     prompt_id = request.prompt_id or _get_default_prompt_id()
 
-    if prompt_id == "create":
-        if get_style_sample(request.style_sample_id or "") is None:
+    if prompt_id in CREATE_FLOW_PROMPT_IDS:
+        if _resolve_style_sample(request, language, prompt_id) is None:
             raise HTTPException(
                 status_code=400,
-                detail="Unknown or missing style_sample_id for the create mode.",
+                detail=f"Unknown or missing style_sample_id for the {prompt_id} mode.",
             )
         if _get_original_resume_data(resume) is None:
             raise HTTPException(
                 status_code=400,
-                detail="Resume has no structured data to create from.",
+                detail=f"Resume has no structured data for the {prompt_id} mode.",
             )
 
     detail = "Failed to preview resume. Please try again."
@@ -1401,9 +1423,10 @@ async def _run_preview_with_progress(
                 resume=resume,
                 job=job,
                 language=language,
+                prompt_id=prompt_id,
                 progress=progress,
             )
-            if prompt_id == "create"
+            if prompt_id in CREATE_FLOW_PROMPT_IDS
             else _improve_preview_flow(
                 request=request,
                 resume=resume,
@@ -1905,6 +1928,13 @@ CREATE_MODE_WARNING = (
     "written from the job description for simulation. They are not verified "
     "against your master resume."
 )
+HEAVY_MODE_WARNING = (
+    "HEAVY_MODE: This resume's summary, work and project bullets and skills were "
+    "rewritten toward the job description's business scenarios and technology "
+    "stack. Business details, numbers and results are invented and are not "
+    "verified against your master resume. Company names, job titles and project "
+    "names are unchanged."
+)
 
 
 async def _create_preview_flow(
@@ -1913,10 +1943,16 @@ async def _create_preview_flow(
     resume: dict[str, Any],
     job: dict[str, Any],
     language: str,
+    prompt_id: str = "create",
     progress: dict[str, str] | None = None,
 ) -> ImproveResumeResponse:
     """The "create" tailor mode: write new content from the JD, styled after
     a chosen sample, merged onto an unmodified master skeleton.
+
+    ``prompt_id="heavy"`` runs the same pipeline for the Heavy rewrite: the
+    candidate's company names, job titles and project names stay, the work and
+    project rows are rewritten toward the JD, and the skills are written as at
+    most three labeled rows.
 
     Unlike ``_improve_preview_flow`` this never calls ``apply_diffs`` or
     ``refine_resume`` — those enforce truthfulness against the master, which
@@ -1928,11 +1964,12 @@ async def _create_preview_flow(
     """
     if progress is None:
         progress = {}
-    sample = get_style_sample(request.style_sample_id or "")
+    heavy = prompt_id == "heavy"
+    sample = _resolve_style_sample(request, language, prompt_id)
     if sample is None:
         raise HTTPException(
             status_code=400,
-            detail="Unknown or missing style_sample_id for the create mode.",
+            detail=f"Unknown or missing style_sample_id for the {prompt_id} mode.",
         )
     master_data = _get_original_resume_data(resume)
     if master_data is None:
@@ -1945,8 +1982,9 @@ async def _create_preview_flow(
     profile = compute_style_profile(sample)
     same_language = profile.language == language
     logger.info(
-        "Create mode preview: resume=%s job=%s sample=%s language=%s "
+        "%s mode preview: resume=%s job=%s sample=%s language=%s "
         "sample_language=%s max_bullets=%s",
+        "Heavy" if heavy else "Create",
         request.resume_id,
         request.job_id,
         sample.id,
@@ -2002,6 +2040,7 @@ async def _create_preview_flow(
         max_bullets_per_entry=request.max_bullets_per_entry,
         **({"budget": create_budget} if create_budget is not None else {}),
         **({"business_layout": True} if business_layout else {}),
+        **({"heavy": True} if heavy else {}),
     )
 
     role_title = ""
@@ -2014,9 +2053,12 @@ async def _create_preview_flow(
         role_title=role_title,
         max_bullets_per_entry=request.max_bullets_per_entry,
         business_layout=business_layout,
+        **({"heavy": True} if heavy else {}),
     )
 
-    response_warnings: list[str] = [CREATE_MODE_WARNING]
+    response_warnings: list[str] = [
+        HEAVY_MODE_WARNING if heavy else CREATE_MODE_WARNING
+    ]
     if not same_language:
         checks.append(
             CreateCheckItem(
@@ -2038,7 +2080,7 @@ async def _create_preview_flow(
         created_data,
         language=language,
         rewrite=True,
-        heavy=False,
+        heavy=heavy,
         style_rule=style_rule,
         progress=progress,
         business_layout=business_layout,
@@ -2080,6 +2122,7 @@ async def _create_preview_flow(
                 max_bullets_per_entry=request.max_bullets_per_entry,
                 description_format=description_format,
                 business_layout=business_layout,
+                **({"heavy": True} if heavy else {}),
             )
 
         try:
@@ -2132,7 +2175,7 @@ async def _create_preview_flow(
             resume.get("original_markdown"),
         ),
         job_hash=job_fingerprint(job["content"]),
-        prompt_id="create",
+        prompt_id=prompt_id,
         ttl_seconds=settings.preview_ttl_seconds,
         improvements=improvements,
         source_data=created_data,
@@ -2148,7 +2191,8 @@ async def _create_preview_flow(
     request_id = str(uuid4())
     progress["stage"] = "serialize_preview"
     logger.info(
-        "Create mode preview %s ready: %d check(s) %s",
+        "%s mode preview %s ready: %d check(s) %s",
+        "Heavy" if heavy else "Create",
         registered_preview["preview_id"],
         len(checks),
         dict(Counter(c.code for c in checks)),
@@ -2628,6 +2672,11 @@ async def execute_tailoring_pipeline(
     )
 
     effective_prompt_id = prompt_id or _get_default_prompt_id()
+    if effective_prompt_id in CREATE_FLOW_PROMPT_IDS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"The {effective_prompt_id} mode is only available from the tailor page's preview/confirm flow. Pick another prompt for this request.",
+        )
     original_resume_data = _get_original_resume_data(resume)
     response_warnings: list[str] = []
     allow_appended_rows = False
@@ -2856,10 +2905,10 @@ async def improve_resume_endpoint(
     message if enabled in feature configuration.
     Persists the tailored resume and returns a non-null resume_id.
     """
-    if request.prompt_id == "create":
+    if request.prompt_id in CREATE_FLOW_PROMPT_IDS:
         raise HTTPException(
             status_code=400,
-            detail="The create mode is only available from the tailor page's preview/confirm flow.",
+            detail=f"The {request.prompt_id} mode is only available from the tailor page's preview/confirm flow.",
         )
     try:
         (

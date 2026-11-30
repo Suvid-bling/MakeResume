@@ -799,7 +799,7 @@
       },
       "heavy": {
         "label": "Heavy rewrite",
-        "description": "Rewrites every bullet and the summary. Bigger edits carry a higher risk of hallucination, so review every line."
+        "description": "Rewrites every work and project bullet toward the job's business scenarios and tech stack. Company names, job titles and project names stay. Details and numbers are invented, so review every line."
       },
       "create": {
         "label": "Create (simulated)",
@@ -945,7 +945,7 @@
       "reviewHint": "These rows go beyond what your master resume says for the job. Check each one before you save.",
       "reviewRow": "{entry}, row {line}"
     },
-    "heavyWarning": "Heavy rewrite makes bigger changes, so it is more likely to state something you did not do. Check every line before you save.",
+    "heavyWarning": "Heavy rewrite invents business details, numbers and results to match the job description, and may name tools you have not used. Company names, job titles and project names stay as they are. Check every line before you save.",
     "createWarning": "Create mode writes a simulated resume: the summary, job titles, bullets and skills are generated from the job description, not from your real history. Use it for practice, not as a factual resume.",
     "progress": {
       "title": "Working on your resume",
@@ -997,6 +997,8 @@
       "codes": {
         "bullet_count_mismatch": "Bullet count",
         "skills_not_grouped": "Skills not grouped",
+        "skills_too_many_rows": "Too many skill rows",
+        "heavy_row_too_close": "Row close to the original",
         "sample_overlap": "Sample text reused",
         "low_quantification": "Few numbers",
         "length_drift": "Length drift",

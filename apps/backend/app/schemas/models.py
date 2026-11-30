@@ -882,7 +882,8 @@ class ImproveResumeRequest(BaseModel):
     business_layout: bool = False
     # Client-chosen id for GET /resumes/improve/progress/{id} (live stages).
     progress_id: str | None = Field(None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
-    # Required when prompt_id == "create": which style sample to write toward.
+    # Which style sample to write toward. Required when prompt_id == "create"; for
+    # "heavy" it is optional (the first sample in the content language is used).
     style_sample_id: str | None = Field(
         None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$"
     )

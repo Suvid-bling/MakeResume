@@ -997,6 +997,8 @@
       "codes": {
         "bullet_count_mismatch": "Número de viñetas",
         "skills_not_grouped": "Habilidades sin agrupar",
+        "skills_too_many_rows": "Demasiadas filas de habilidades",
+        "heavy_row_too_close": "Fila parecida al original",
         "sample_overlap": "Texto de la muestra reutilizado",
         "low_quantification": "Pocas cifras",
         "length_drift": "Variación de longitud",

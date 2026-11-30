@@ -997,6 +997,8 @@
       "codes": {
         "bullet_count_mismatch": "항목 수",
         "skills_not_grouped": "스킬이 그룹화되지 않음",
+        "skills_too_many_rows": "스킬 행이 너무 많습니다",
+        "heavy_row_too_close": "원래 항목과 너무 비슷합니다",
         "sample_overlap": "샘플 텍스트 재사용",
         "low_quantification": "수치 부족",
         "length_drift": "길이 편차",

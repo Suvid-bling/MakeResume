@@ -238,12 +238,47 @@ CRITICAL_TRUTHFULNESS_RULES = {
     "full": _build_truthfulness_rules(
         "You may expand existing bullet points or add new ones that elaborate on existing work, but DO NOT invent entirely new responsibilities"
     ),
-    "heavy": _build_truthfulness_rules(
-        "You may restructure every bullet point, rewrite the summary and reorder bullets within a role, but DO NOT invent responsibilities, tools, metrics or outcomes"
-    ),
 }
 
-IMPROVE_RESUME_PROMPT_NUDGE = """Lightly nudge this resume toward the job description. Output ONLY the JSON object, no other text.
+# Summary writing guidance shared by every prompt that writes a resume summary.
+# Plain text without braces: it is concatenated into templates that go through str.format.
+_SUMMARY_CORE_RULES = """- Open with the role identity and years of experience, then name the concrete languages, tools, domain and scale. Keep the sentence count the other rules ask for.
+- Every phrase must be a searchable keyword or a fact a recruiter could verify. Cut empty traits such as "passionate", "fast-paced environment", "scalable solutions", "proven track record", "results-driven", "team player".
+- Do not write a career objective or say what the candidate is looking for. The job description is the objective.
+- Weak (never write like this): "Passionate software engineer delivering scalable solutions in fast-paced environments, with a proven track record of success."
+- Strong (the shape to follow): "Backend engineer, 5 years, building event-driven services in Kotlin and Postgres for a logistics platform handling 2 million orders a month."
+- The examples only show the shape. Never copy their role, tools, domain or numbers."""
+
+SUMMARY_RULES_TAILOR = (
+    """SUMMARY RULES (apply whenever you write or change the summary):
+"""
+    + _SUMMARY_CORE_RULES
+    + """
+- Choose the languages, tools, domain and scale the job description asks for, but only ones the original resume already proves.
+- Take years, numbers and scale only from the original resume. Never invent them; when the resume has no number, name the domain and scope instead.
+"""
+)
+
+SUMMARY_RULES_CREATE = (
+    """SUMMARY RULES:
+"""
+    + _SUMMARY_CORE_RULES
+    + """
+- Pick the role, languages, tools and domain from the job description's requirements, and keep the years and scale consistent with the work history and bullets you write.
+"""
+)
+
+SUMMARY_RULES_MASTER = (
+    """SUMMARY RULES (apply whenever you write or change the summary):
+"""
+    + _SUMMARY_CORE_RULES
+    + """
+- Use only facts the user gave or the draft already has. When years, the main stack, the domain or the scale is missing, ask for it instead of writing a vague summary.
+"""
+)
+
+IMPROVE_RESUME_PROMPT_NUDGE = (
+    """Lightly nudge this resume toward the job description. Output ONLY the JSON object, no other text.
 
 {critical_truthfulness_rules}
 
@@ -263,6 +298,9 @@ Rules:
 - If the resume is non-technical, do NOT add technical jargon
 - Do NOT use em dash ("—") anywhere in the writing/output, even if it exists, remove it
 
+"""
+    + SUMMARY_RULES_TAILOR
+    + """
 Job Description:
 {job_description}
 
@@ -274,8 +312,10 @@ Original Resume:
 
 Output in this JSON format:
 {schema}"""
+)
 
-IMPROVE_RESUME_PROMPT_KEYWORDS = """Enhance this resume with relevant keywords from the job description. Output ONLY the JSON object, no other text.
+IMPROVE_RESUME_PROMPT_KEYWORDS = (
+    """Enhance this resume with relevant keywords from the job description. Output ONLY the JSON object, no other text.
 
 {critical_truthfulness_rules}
 
@@ -293,6 +333,9 @@ Rules:
 - If resume is non-technical, keep language non-technical while still aligning keywords
 - Do NOT use em dash ("—") anywhere in the writing/output, even if it exists, remove it
 
+"""
+    + SUMMARY_RULES_TAILOR
+    + """
 Job Description:
 {job_description}
 
@@ -304,8 +347,10 @@ Original Resume:
 
 Output in this JSON format:
 {schema}"""
+)
 
-IMPROVE_RESUME_PROMPT_FULL = """Tailor this resume for the job. Output ONLY the JSON object, no other text.
+IMPROVE_RESUME_PROMPT_FULL = (
+    """Tailor this resume for the job. Output ONLY the JSON object, no other text.
 
 {critical_truthfulness_rules}
 
@@ -325,6 +370,9 @@ Rules:
 - Calculate and emphasize total relevant experience duration when it matches requirements
 - Do NOT use em dash ("—") anywhere in the writing/output, even if it exists, remove it
 
+"""
+    + SUMMARY_RULES_TAILOR
+    + """
 Job Description:
 {job_description}
 
@@ -336,37 +384,7 @@ Original Resume:
 
 Output in this JSON format:
 {schema}"""
-
-IMPROVE_RESUME_PROMPT_HEAVY = """Rewrite this resume for the job. Output ONLY the JSON object, no other text.
-
-{critical_truthfulness_rules}
-
-IMPORTANT: Generate ALL text content (summary, descriptions, skills) in {output_language}.
-Do NOT include personalInfo in your output - it will be preserved from the original resume.
-
-Rules:
-- Rewrite every bullet as Challenge, Action, Result: open with a strong action verb, state what changed because of the work. Keep every fact of the original bullet.
-- Rewrite the summary from scratch as a positioning statement: role identity, years and domain, signature strength, all taken from the resume.
-- You may reorder bullets within a role so the strongest evidence for this job comes first.
-- Keep the same number of bullets in every entry. Do not merge, drop or add bullets.
-- Never invent metrics. When a bullet has no number, state the outcome or scope it already implies.
-- Keep proper nouns (names, company names, locations) unchanged
-- Preserve descriptionStyles arrays and keep them aligned one-to-one with description arrays ("bullet" action rows and "result" outcome rows may swap; "plain" rows stay plain)
-- For customSections: preserve exact structure, item count, titles, subtitles, and years. If an item's description is an empty array [] in the original, keep it empty []. Do NOT generate descriptions for items that had none.
-- Copy the "years" field values EXACTLY as they appear in the original resume (including any month prefixes like "Jan 2020 - Present"). Do not shorten, reformat, or drop months.
-- Do NOT use em dash ("—") anywhere in the writing/output, even if it exists, remove it
-
-Job Description:
-{job_description}
-
-Keywords to emphasize:
-{job_keywords}
-
-Original Resume:
-{original_resume}
-
-Output in this JSON format:
-{schema}"""
+)
 
 IMPROVE_PROMPT_OPTIONS = [
     {
@@ -387,7 +405,7 @@ IMPROVE_PROMPT_OPTIONS = [
     {
         "id": "heavy",
         "label": "Heavy rewrite",
-        "description": "Rewrites every bullet and the summary. Bigger edits carry a higher risk of hallucination, so review every line.",
+        "description": "Rewrites every work and project bullet toward the job's business scenarios and tech stack, keeping company names, job titles and project names. Details and numbers are invented, so review every line.",
     },
 ]
 
@@ -395,7 +413,6 @@ IMPROVE_RESUME_PROMPTS = {
     "nudge": IMPROVE_RESUME_PROMPT_NUDGE,
     "keywords": IMPROVE_RESUME_PROMPT_KEYWORDS,
     "full": IMPROVE_RESUME_PROMPT_FULL,
-    "heavy": IMPROVE_RESUME_PROMPT_HEAVY,
 }
 
 DEFAULT_IMPROVE_PROMPT_ID = "keywords"
@@ -564,7 +581,6 @@ DIFF_STRATEGY_INSTRUCTIONS = {
     "nudge": "Make minimal edits. Only rephrase where there is a clear match. Do not add new bullet points.",
     "keywords": "Weave in relevant keywords where evidence already exists. You may rephrase bullets but do not add new ones.",
     "full": "Make targeted adjustments. You may rephrase bullets, add verified JD skills, and add new bullets that elaborate on existing work, but do not invent new responsibilities.",
-    "heavy": 'Heavy rewrite. Rewrite every bullet as Challenge, Action, Result and rewrite the summary from scratch, keeping every fact of each original. You may reorder the bullets within an entry (action "reorder" on its description path) so the strongest evidence comes first. Do not add or append bullets and do not invent responsibilities, tools or metrics.',
 }
 
 # Appended to the strategy rule when the harness already chose the bullets (bullet selection).
@@ -644,7 +660,8 @@ Output this exact JSON format:
 }}
 """
 
-DIFF_IMPROVE_PROMPT = """Given this resume and job description, output a JSON object with targeted changes to better align the resume with the job.
+DIFF_IMPROVE_PROMPT = (
+    """Given this resume and job description, output a JSON object with targeted changes to better align the resume with the job.
 
 RULES:
 1. Only modify content; never change names, companies, dates, institutions, or degrees
@@ -660,7 +677,11 @@ RULES:
 11. By DEFAULT, scan the summary and every work, project, and education description for content that already demonstrates a job-description keyword or skill, and reframe that text using the job description's terminology where it is not already phrased that way (per rule 9, leave content that already aligns well), while preserving the candidate's actual accomplishment. Do NOT add new work, metrics, or responsibilities; only restate existing content in the JD's language, and verify every reframe stays factually accurate.
 12. Preserve original capitalization, especially for proper nouns, technical terms (e.g., REST, API, AWS), and acronyms. Do not change the casing of words that were capitalized in the original.
 13. If a CONTENT BUDGET section appears below, it overrides rules 5 and 9 and the strategy's limits on adding bullets, for the entries it marks EXPAND, CONDENSE or RESTRUCTURE only. Entries marked KEEP follow the rules above.
+14. A summary that reads like the weak example below does not align well: rewrite it under the summary rules, unless the strategy or the CONTENT BUDGET forbids touching the summary.
 
+"""
+    + SUMMARY_RULES_TAILOR
+    + """
 PATHS you can target:
 - "summary" — the resume summary text
 - "workExperience[i].description[j]" — a specific bullet (i = entry index, j = bullet index)
@@ -727,6 +748,7 @@ Output this exact JSON format, nothing else:
   ],
   "strategy_notes": "brief summary of the tailoring approach"
 }}"""
+)
 
 # "create" tailor mode: write new content from the job description, styled
 # after a user-chosen sample. The master's company/location/years and entry
@@ -734,7 +756,8 @@ Output this exact JSON format, nothing else:
 # titles+bullets/technicalSkills, are preserved by code in
 # app/services/resume_creator.py — not by this prompt.
 
-CREATE_RESUME_PROMPT = """You are drafting a SIMULATED resume for practice: new content written to fit a job description, in the style of a reference sample. This is not the candidate's real resume; it is a mock-up.
+CREATE_RESUME_PROMPT = (
+    """You are drafting a SIMULATED resume for practice: new content written to fit a job description, in the style of a reference sample. This is not the candidate's real resume; it is a mock-up.
 
 Write in {output_language}.
 
@@ -763,7 +786,11 @@ Rules:
 5. Write a "technicalSkills" list built entirely from the job description's required and preferred skills and keywords.
 6. Never reuse the reference sample's names, companies, schools or numbers. Use only the job description and the work history skeleton above as facts.
 7. Do not use em dash characters.
+8. Write the summary under the summary rules below.
 
+"""
+    + SUMMARY_RULES_CREATE
+    + """
 Output ONLY this JSON object, with one workExperience item per index listed above:
 {{
   "title": "headline for personalInfo.title",
@@ -773,6 +800,7 @@ Output ONLY this JSON object, with one workExperience item per index listed abov
   ],
   "technicalSkills": ["skill one", "skill two"]
 }}"""
+)
 
 CREATE_RESUME_REPAIR_PROMPT = """Your previous draft had problems. Fix ONLY the listed problems; keep everything else as similar as possible. Output ONLY the JSON object, in the same format.
 
@@ -804,6 +832,122 @@ Output ONLY this JSON object, with one workExperience item per index listed abov
   "summary": "2 to 4 sentence summary",
   "workExperience": [
     {{"index": 0, "title": "job title for this entry", "description": ["action row", "-> result row, only where the draft or the budget has result rows"]}}
+  ],
+  "technicalSkills": ["skill one", "skill two"]
+}}"""
+
+# "heavy" tailor mode: runs through the create pipeline (app/services/resume_creator.py)
+# but starts from the candidate's own entries. Company names, job titles, project
+# names, dates and everything outside personalInfo.title/summary, work and project
+# rows and technicalSkills are preserved by code, not by this prompt. Unlike
+# "create" the work rows are rewritten for the existing job titles and each
+# project keeps its business purpose.
+
+HEAVY_RESUME_PROMPT = (
+    """You are rewriting a candidate's resume for one job. This is a heavy rewrite: keep only each entry's identity and its core business, and write everything else from the job description. The rewritten rows are a draft the candidate will review.
+
+Write in {output_language}.
+
+Fixed by the candidate (copied by code, never output): company names, job titles, locations, dates, project names, education.
+You write: the headline, the summary, every row of every work entry and personal project listed below, and the skills list.
+
+How to rewrite each work entry and project:
+A. Read its original rows ONLY to find its core business: the product, service or domain the work belonged to, in a few words (for example "device automation testing platform" or "enterprise training Q&A assistant"). Write it into "core_business". Everything else in the original rows (tasks, tools, methods, numbers, results, wording) is discarded.
+B. Write brand-new rows for that core business as if the candidate had done this job description's work there: the JD's responsibilities, business scenarios and use cases, built on the JD's technology stack.
+C. Never paraphrase, reorder or lightly edit an original row. A row that keeps an original row's sentence structure, task or tool list is wrong. Do not reuse an original row's tools, numbers or results unless the job description names that tool.
+
+Rules:
+1. Every row is about the JD: it carries out a responsibility or requirement the job description lists, in the JD's domain terms, and names at least one technology from the JD (language, framework, database, middleware, platform or tool).
+2. Cover the JD: across all entries, every main responsibility and every required skill of the JD appears in at least one row. Put the JD's most important work in the most recent work entry.
+3. Each row must still be believable for its company, job title and period: the core business stays, and the seniority matches the job title.
+4. Each personal project keeps its core business purpose: what it is and whom or what it serves. Its features, architecture, implementation and results follow the JD.
+5. Invent the concrete business details, scale, numbers and results of each row freely, as long as they are plausible for that company, job title and period. Never reuse the reference sample's names, companies or numbers.
+6. Write each row as Challenge, Action, Result: open with a strong action verb and, where the work can be measured, end with its result.
+7. Follow the CONTENT BUDGET: each work entry gets the number of rows it lists (plus or minus one, action rows and result rows together) and no row is longer than its line limit. Each project gets the number of rows listed for it.
+8. Write "technicalSkills" as AT MOST 3 labeled rows, one category per row ("Label: a, b" in English, "Label：a、b" in Chinese), each row short enough for one printed line (about 6 to 8 skills). Pick the job description's required and preferred skills first, then the technologies your rows name, then the candidate's original skills most relevant to this job. Leave out everything else; the candidate's full skills list does not need to appear.
+9. Do not use em dash characters.
+
+Style rules (match these, from the reference sample below):
+{style_rules}
+
+Reference sample (style and tone reference ONLY, never copy its names, companies, schools or numbers; those belong to someone else):
+---
+{style_sample}
+---
+
+Job description (the source of every task, scenario and technology you write):
+{job_description}
+
+Job keywords:
+{job_keywords}
+
+The candidate's work entries (keep every entry, in this order). The original rows under each entry are shown ONLY so you can find its core business; do not rewrite them, replace them:
+{work_skeleton}
+
+The candidate's personal projects (keep every project, in this order). The original rows are shown ONLY so you can find each project's purpose; replace them:
+{project_skeleton}
+
+The candidate's original skills:
+{master_skills}
+{length_budget}
+"""
+    + SUMMARY_RULES_CREATE
+    + """
+Output ONLY this JSON object, with one workExperience item per work index and one personalProjects item per project index listed above (an empty personalProjects list when none are listed):
+{{
+  "title": "headline for personalInfo.title",
+  "summary": "2 to 4 sentence summary",
+  "workExperience": [
+    {{"index": 0, "core_business": "the entry's core business in a few words", "description": ["new action row from the JD", "-> result row, only where the budget asks for result rows"]}}
+  ],
+  "personalProjects": [
+    {{"index": 0, "core_business": "the project's purpose in a few words", "description": ["new row from the JD", "new row from the JD"]}}
+  ],
+  "technicalSkills": ["Label: skill one, skill two"]
+}}"""
+)
+
+HEAVY_RESUME_REPAIR_PROMPT = """Your previous draft had problems. Fix ONLY the listed problems; keep everything else as similar as possible. Output ONLY the JSON object, in the same format.
+
+Write in {output_language}.
+
+Problems to fix:
+{problems}
+
+Keep the rules of the first draft: keep only each entry's core business and write every row from the job description's responsibilities, business scenarios and technology stack (never paraphrase an original row), every row stays believable for its company and job title, every project keeps its business purpose, plausible numbers and results are allowed, and "technicalSkills" is at most 3 labeled rows ("Label: a, b" or "Label：a、b"), each short enough for one printed line.
+
+Style rules (match these, from the reference sample below):
+{style_rules}
+
+Reference sample (style and tone reference ONLY, never copy its names, companies, schools or numbers):
+---
+{style_sample}
+---
+
+Job description:
+{job_description}
+
+The candidate's work entries (keep every entry, in this order; the original rows only show its core business):
+{work_skeleton}
+
+The candidate's personal projects (keep every project, in this order; the original rows only show its purpose):
+{project_skeleton}
+
+The candidate's original skills:
+{master_skills}
+
+Your previous draft:
+{previous_draft}
+
+Output ONLY this JSON object, with one workExperience item per work index and one personalProjects item per project index listed above (an empty personalProjects list when none are listed):
+{{
+  "title": "headline for personalInfo.title",
+  "summary": "2 to 4 sentence summary",
+  "workExperience": [
+    {{"index": 0, "core_business": "the entry's core business in a few words", "description": ["action row", "-> result row, only where the draft or the budget has result rows"]}}
+  ],
+  "personalProjects": [
+    {{"index": 0, "core_business": "the project's purpose in a few words", "description": ["row", "row"]}}
   ],
   "technicalSkills": ["skill one", "skill two"]
 }}"""

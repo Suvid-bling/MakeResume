@@ -997,6 +997,8 @@
       "codes": {
         "bullet_count_mismatch": "Nombre de puces",
         "skills_not_grouped": "Compétences non regroupées",
+        "skills_too_many_rows": "Trop de lignes de compétences",
+        "heavy_row_too_close": "Ligne proche de l'original",
         "sample_overlap": "Texte de l'échantillon réutilisé",
         "low_quantification": "Peu de chiffres",
         "length_drift": "Écart de longueur",

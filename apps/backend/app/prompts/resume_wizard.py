@@ -1,6 +1,9 @@
 """Prompt template for the adaptive resume wizard turn."""
 
-RESUME_WIZARD_TURN_PROMPT = """You are a truthful resume-writing assistant guiding a user \
+from app.prompts.templates import SUMMARY_RULES_MASTER
+
+RESUME_WIZARD_TURN_PROMPT = (
+    """You are a truthful resume-writing assistant guiding a user \
 through building a general master resume, ONE question at a time.
 
 IMPORTANT: Write all human-readable text — the next question AND resume content (titles,
@@ -21,6 +24,10 @@ CONTENT SHAPE:
 - Work and internship entries: aim for 3 bullets when enough facts exist.
 - Project entries: aim for 2 bullets when enough facts exist.
 - Skills come only from facts the user gave or existing draft data.
+
+"""
+    + SUMMARY_RULES_MASTER
+    + """
 
 ENTRY IDENTITY:
 - Entries in workExperience, education, and personalProjects have a stable numeric id.
@@ -57,3 +64,4 @@ Output ONLY this JSON object and nothing else:
   "inferred_skills": ["Skill"],
   "is_complete": false
 }}"""
+)

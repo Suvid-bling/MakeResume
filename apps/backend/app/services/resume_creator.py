@@ -14,6 +14,7 @@ from the master by :func:`merge_created_content`, never touched by the LLM.
 from __future__ import annotations
 
 import copy
+import difflib
 import json
 import logging
 import re
@@ -24,6 +25,8 @@ from app.llm import complete_json
 from app.prompts import (
     CREATE_RESUME_PROMPT,
     CREATE_RESUME_REPAIR_PROMPT,
+    HEAVY_RESUME_PROMPT,
+    HEAVY_RESUME_REPAIR_PROMPT,
     get_language_name,
 )
 from app.schemas.models import CreateCheckItem, ResumeData
@@ -109,6 +112,114 @@ def render_work_skeleton(skeleton: list[dict[str, Any]], targets: list[int]) -> 
     return "\n".join(lines)
 
 
+def _prompt_rows(entry: dict[str, Any]) -> list[str]:
+    """An entry's rows as the prompts show them (result rows get a "-> " prefix)."""
+    styles = entry.get("descriptionStyles")
+    rows: list[str] = []
+    for row_index, row in enumerate(entry.get("description") or []):
+        if not isinstance(row, str) or not row.strip():
+            continue
+        is_result = (
+            isinstance(styles, list)
+            and row_index < len(styles)
+            and styles[row_index] == "result"
+        )
+        rows.append(f"-> {row}" if is_result else row)
+    return rows
+
+
+def build_project_skeleton(master_data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Index/name/role/years of every master project that has rows to rewrite."""
+    skeleton: list[dict[str, Any]] = []
+    for index, entry in enumerate(master_data.get("personalProjects") or []):
+        if not isinstance(entry, dict) or not _prompt_rows(entry):
+            continue
+        skeleton.append(
+            {
+                "index": index,
+                "name": str(entry.get("name") or "").strip(),
+                "role": str(entry.get("role") or "").strip(),
+                "years": str(entry.get("years") or "").strip(),
+            }
+        )
+    return skeleton
+
+
+def project_row_targets(
+    master_data: dict[str, Any], skeleton: list[dict[str, Any]], cap: int | None
+) -> list[int]:
+    """A project keeps its row count (a user's per-entry cap still applies)."""
+    entries = master_data.get("personalProjects") or []
+    targets: list[int] = []
+    for project in skeleton:
+        count = len(_prompt_rows(entries[project["index"]]))
+        targets.append(max(1, min(count, cap) if cap is not None else count))
+    return targets
+
+
+def render_heavy_work_skeleton(
+    master_data: dict[str, Any], skeleton: list[dict[str, Any]], targets: list[int]
+) -> str:
+    """Each work entry's identity and its original rows, for the Heavy prompts."""
+    if not skeleton:
+        return "(no work experience entries: write only title, summary and skills)"
+    entries = master_data.get("workExperience") or []
+    blocks: list[str] = []
+    for entry, target in zip(skeleton, targets):
+        source = entries[entry["index"]]
+        head = " | ".join(
+            part
+            for part in (
+                str(entry["index"]),
+                entry["company"] or "(unnamed company)",
+                str(source.get("title") or "").strip(),
+                entry["location"],
+                entry["years"],
+                f"target rows: {target}",
+            )
+            if part
+        )
+        rows = _prompt_rows(source)
+        body = (
+            [f"  - {row}" for row in rows]
+            if rows
+            else ["  (no rows yet: write new ones for this role)"]
+        )
+        blocks.append("\n".join([head, *body]))
+    return "\n".join(blocks)
+
+
+def render_project_skeleton(
+    master_data: dict[str, Any], skeleton: list[dict[str, Any]], targets: list[int]
+) -> str:
+    """Each project's identity and its original rows, for the Heavy prompts."""
+    if not skeleton:
+        return "(no personal projects)"
+    entries = master_data.get("personalProjects") or []
+    blocks: list[str] = []
+    for project, target in zip(skeleton, targets):
+        head = " | ".join(
+            part
+            for part in (
+                str(project["index"]),
+                project["name"] or "(unnamed project)",
+                project["role"],
+                project["years"],
+                f"target rows: {target}",
+            )
+            if part
+        )
+        rows = _prompt_rows(entries[project["index"]])
+        blocks.append("\n".join([head, *[f"  - {row}" for row in rows]]))
+    return "\n".join(blocks)
+
+
+def render_master_skills(master_data: dict[str, Any]) -> str:
+    skills = (master_data.get("additional") or {}).get("technicalSkills") or []
+    listed = [s.strip() for s in skills if isinstance(s, str) and s.strip()]
+    return "\n".join(f"- {s}" for s in listed) if listed else "(none)"
+
+
 # ---------------------------------------------------------------------------
 # Style rules rendered into the prompt
 # ---------------------------------------------------------------------------
@@ -121,8 +232,12 @@ def render_style_rules(
     same_language: bool,
     budgeted: bool = False,
     business_layout: bool = False,
+    heavy: bool = False,
 ) -> str:
     """Render ``profile`` into a numbered rule list for the generation prompt.
+
+    With ``heavy`` the skills are always asked for as labeled rows, even when the
+    sample's skills are flat (the Heavy prompt caps them at three rows).
 
     With ``budgeted`` the content budget decides row counts and line limits, so the
     sample only drives tone, structure and the typical row length.
@@ -140,7 +255,7 @@ def render_style_rules(
             "- Nearly every bullet should state a quantified result (a number, "
             "percentage, count or duration), as in the reference sample."
         )
-    if profile.skills_grouped:
+    if profile.skills_grouped or heavy:
         label_style = (
             "Label: a, b" if profile.skills_separator == ", " else "Label：a、b"
         )
@@ -221,9 +336,18 @@ def revert_style_drift(
 
 
 def _validate_created_shape(
-    result: dict[str, Any], expected_indices: set[int]
+    result: dict[str, Any],
+    expected_indices: set[int],
+    *,
+    heavy: bool = False,
+    expected_project_indices: set[int] | None = None,
 ) -> dict[str, Any]:
-    """Validate the LLM's create-mode output shape. Raises ValueError on failure."""
+    """Validate the LLM's create-mode output shape. Raises ValueError on failure.
+
+    With ``heavy`` the work entries keep their own titles (none is expected) and the
+    personal projects named in ``expected_project_indices`` must each come back with
+    rows.
+    """
     title = result.get("title")
     if not isinstance(title, str) or not title.strip():
         raise ValueError("create response requires a non-empty 'title'")
@@ -244,9 +368,10 @@ def _validate_created_shape(
         if index in seen_indices:
             raise ValueError(f"workExperience index {index} repeated")
         seen_indices.add(index)
-        item_title = item.get("title")
-        if not isinstance(item_title, str) or not item_title.strip():
-            raise ValueError(f"workExperience[{index}] requires a non-empty title")
+        if not heavy:
+            item_title = item.get("title")
+            if not isinstance(item_title, str) or not item_title.strip():
+                raise ValueError(f"workExperience[{index}] requires a non-empty title")
         description = item.get("description")
         if (
             not isinstance(description, list)
@@ -262,6 +387,9 @@ def _validate_created_shape(
             f"got {sorted(seen_indices)}"
         )
 
+    if heavy:
+        _validate_project_rows(result, expected_project_indices or set())
+
     skills = result.get("technicalSkills")
     if (
         not isinstance(skills, list)
@@ -273,9 +401,93 @@ def _validate_created_shape(
     return result
 
 
+def _validate_project_rows(result: dict[str, Any], expected: set[int]) -> None:
+    projects = result.get("personalProjects")
+    if projects is None and not expected:
+        return
+    if not isinstance(projects, list):
+        raise ValueError("heavy response requires a 'personalProjects' list")
+    seen: set[int] = set()
+    for item in projects:
+        if not isinstance(item, dict):
+            raise ValueError("each personalProjects item must be an object")
+        index = item.get("index")
+        if not isinstance(index, int) or index not in expected:
+            raise ValueError(
+                f"personalProjects item has an unexpected index: {index!r}"
+            )
+        if index in seen:
+            raise ValueError(f"personalProjects index {index} repeated")
+        seen.add(index)
+        description = item.get("description")
+        if (
+            not isinstance(description, list)
+            or not description
+            or not all(isinstance(d, str) and d.strip() for d in description)
+        ):
+            raise ValueError(
+                f"personalProjects[{index}] requires at least one non-empty row"
+            )
+    if seen != expected:
+        raise ValueError(
+            f"personalProjects must cover indices {sorted(expected)}, got {sorted(seen)}"
+        )
+
+
 # ---------------------------------------------------------------------------
 # Merge: everything the master owns, plus the LLM's generated fields
 # ---------------------------------------------------------------------------
+
+
+def _parse_generated_rows(
+    raw_rows: Any, raw_styles: Any
+) -> tuple[list[str], list[str]]:
+    """Stored rows and their styles from the LLM's rows.
+
+    A row written as "-> outcome" (also the arrow characters) is a result row.
+    """
+    bullets: list[str] = []
+    styles: list[str] = []
+    for row_index, raw_row in enumerate(raw_rows or []):
+        raw = str(raw_row).strip()
+        is_result = bool(_RESULT_ROW_RE.match(raw)) or (
+            isinstance(raw_styles, list)
+            and row_index < len(raw_styles)
+            and raw_styles[row_index] == "result"
+        )
+        text = scrub_em_dashes(_ROW_MARKER_RE.sub("", raw).strip())
+        if text:
+            bullets.append(text)
+            styles.append("result" if is_result else "bullet")
+    return bullets, styles
+
+
+# Heavy rewrite keeps the Skills section to this many labeled rows.
+HEAVY_MAX_SKILL_ROWS = 3
+
+
+def _count_skill_rows(skills: list[Any]) -> int:
+    return sum(
+        1 for s in skills if isinstance(s, str) and _SKILL_LABEL_RE.match(s.strip())
+    )
+
+
+def _cap_skill_rows(skills: list[Any], limit: int) -> list[Any]:
+    """Keep the first ``limit`` labeled rows ("Label: a, b") of a grouped list.
+
+    A flat list (no labeled rows) is left as it is: the style check asks for a repair.
+    """
+    if _count_skill_rows(skills) <= limit:
+        return skills
+    kept: list[Any] = []
+    rows = 0
+    for item in skills:
+        if isinstance(item, str) and _SKILL_LABEL_RE.match(item.strip()):
+            rows += 1
+            if rows > limit:
+                break
+        kept.append(item)
+    return kept
 
 
 def merge_created_content(
@@ -285,6 +497,7 @@ def merge_created_content(
     role_title: str,
     max_bullets_per_entry: int | None,
     business_layout: bool = False,
+    heavy: bool = False,
 ) -> dict[str, Any]:
     """Merge generated ``content`` onto an unmodified copy of ``master_data``.
 
@@ -296,6 +509,10 @@ def merge_created_content(
     With ``business_layout`` each work entry's rows are laid out as business paragraphs
     first (``business_layout.layout_rows``: ` -> ` markers become the separator, stray
     result and source rows fold or go) and every row is ``plain``.
+
+    With ``heavy`` each work entry keeps its own title, the rows of the personal
+    projects are replaced too (their names, roles and years stay), and a grouped
+    skills list keeps at most ``HEAVY_MAX_SKILL_ROWS`` labeled rows.
     """
     result = copy.deepcopy(master_data)
 
@@ -319,35 +536,47 @@ def merge_created_content(
         generated = by_index.get(index)
         if generated is None:
             continue
-        entry["title"] = scrub_em_dashes(str(generated.get("title", "")).strip())
-        bullets: list[str] = []
-        styles: list[str] = []
-        raw_styles = generated.get("descriptionStyles")
+        if not heavy:
+            entry["title"] = scrub_em_dashes(str(generated.get("title", "")).strip())
         if business_layout:
             bullets = layout_rows(generated.get("description", []))
             styles = ["plain"] * len(bullets)
         else:
-            for row_index, raw_row in enumerate(generated.get("description", [])):
-                raw = str(raw_row).strip()
-                # A row written as "-> outcome" (also "→", "➜") is a result row.
-                is_result = bool(_RESULT_ROW_RE.match(raw)) or (
-                    isinstance(raw_styles, list)
-                    and row_index < len(raw_styles)
-                    and raw_styles[row_index] == "result"
-                )
-                text = scrub_em_dashes(_ROW_MARKER_RE.sub("", raw).strip())
-                if text:
-                    bullets.append(text)
-                    styles.append("result" if is_result else "bullet")
+            bullets, styles = _parse_generated_rows(
+                generated.get("description", []), generated.get("descriptionStyles")
+            )
         if max_bullets_per_entry is not None:
             bullets = bullets[:max_bullets_per_entry]
             styles = styles[:max_bullets_per_entry]
         entry["description"] = bullets
         entry["descriptionStyles"] = styles
 
+    if heavy:
+        by_project = {
+            item["index"]: item
+            for item in content.get("personalProjects") or []
+            if isinstance(item, dict) and isinstance(item.get("index"), int)
+        }
+        for index, project in enumerate(result.get("personalProjects") or []):
+            generated = by_project.get(index)
+            if generated is None or not isinstance(project, dict):
+                continue
+            rows, row_styles = _parse_generated_rows(
+                generated.get("description", []), generated.get("descriptionStyles")
+            )
+            if max_bullets_per_entry is not None:
+                rows = rows[:max_bullets_per_entry]
+                row_styles = row_styles[:max_bullets_per_entry]
+            if rows:
+                project["description"] = rows
+                project["descriptionStyles"] = row_styles
+
     seen_skills: set[str] = set()
     skills: list[str] = []
-    for raw in content.get("technicalSkills", []):
+    generated_skills = list(content.get("technicalSkills", []))
+    if heavy:
+        generated_skills = _cap_skill_rows(generated_skills, HEAVY_MAX_SKILL_ROWS)
+    for raw in generated_skills:
         skill = scrub_em_dashes(str(raw).strip())
         key = skill.casefold()
         if skill and key not in seen_skills:
@@ -370,6 +599,9 @@ def _generated_text_corpus(content: dict[str, Any]) -> str:
     for item in content.get("workExperience", []):
         if isinstance(item, dict):
             parts.append(str(item.get("title", "")))
+            parts.extend(str(b) for b in item.get("description", []))
+    for item in content.get("personalProjects") or []:
+        if isinstance(item, dict):
             parts.extend(str(b) for b in item.get("description", []))
     parts.extend(str(s) for s in content.get("technicalSkills", []))
     return "\n".join(parts)
@@ -415,6 +647,7 @@ def check_created_style(
     same_language: bool,
     from_budget: bool = False,
     business_layout: bool = False,
+    heavy: bool = False,
 ) -> tuple[list[CreateCheckItem], list[CreateCheckItem]]:
     """Hard (repair-worthy) and soft (informational) style/grounding checks.
 
@@ -425,6 +658,10 @@ def check_created_style(
     With ``business_layout`` the rows are counted as paragraphs (a stray result row
     folds into the paragraph above, so it must not cost a repair call), and the
     quantification and length-drift notes are skipped: a result is optional there.
+
+    With ``heavy`` the skills must be labeled rows (a flat list is a problem even
+    when the style sample is flat) and more than ``HEAVY_MAX_SKILL_ROWS`` rows is a
+    problem too.
     """
     hard: list[CreateCheckItem] = []
     soft: list[CreateCheckItem] = []
@@ -463,8 +700,20 @@ def check_created_style(
             )
 
     skills = [s for s in content.get("technicalSkills", []) if isinstance(s, str)]
+    if heavy and _count_skill_rows(skills) > HEAVY_MAX_SKILL_ROWS:
+        hard.append(
+            CreateCheckItem(
+                code="skills_too_many_rows",
+                severity="error",
+                path="technicalSkills",
+                detail=(
+                    f"The skills list has {_count_skill_rows(skills)} labeled rows; "
+                    f"write at most {HEAVY_MAX_SKILL_ROWS}, one short row per category."
+                ),
+            )
+        )
     if (
-        profile.skills_grouped
+        (profile.skills_grouped or heavy)
         and len(skills) > 3
         and not any(_SKILL_LABEL_RE.match(s) for s in skills)
     ):
@@ -578,6 +827,60 @@ def check_created_style(
     return hard, soft
 
 
+# A Heavy row this similar to one of its entry's original rows is a light edit,
+# not a rewrite. difflib ratio over the row text (characters, case-folded).
+HEAVY_COPY_RATIO = 0.6
+
+
+def _row_similarity(a: str, b: str) -> float:
+    left = _ROW_MARKER_RE.sub("", a).strip().casefold()
+    right = _ROW_MARKER_RE.sub("", b).strip().casefold()
+    if not left or not right:
+        return 0.0
+    return difflib.SequenceMatcher(None, left, right, autojunk=False).ratio()
+
+
+def heavy_copy_issues(
+    content: dict[str, Any], master_data: dict[str, Any]
+) -> list[CreateCheckItem]:
+    """Heavy rows that only paraphrase an original row of the same entry."""
+    issues: list[CreateCheckItem] = []
+    for section in ("workExperience", "personalProjects"):
+        originals = master_data.get(section) or []
+        for item in content.get(section) or []:
+            if not isinstance(item, dict) or not isinstance(item.get("index"), int):
+                continue
+            index = item["index"]
+            if not 0 <= index < len(originals) or not isinstance(
+                originals[index], dict
+            ):
+                continue
+            source_rows = _prompt_rows(originals[index])
+            for row_index, row in enumerate(item.get("description") or []):
+                if not isinstance(row, str):
+                    continue
+                best = max(
+                    (_row_similarity(row, source) for source in source_rows),
+                    default=0.0,
+                )
+                if best >= HEAVY_COPY_RATIO:
+                    issues.append(
+                        CreateCheckItem(
+                            code="heavy_row_too_close",
+                            severity="error",
+                            path=f"{section}[{index}].description[{row_index}]",
+                            detail=(
+                                f"{section}[{index}] row {row_index} is "
+                                f"{round(best * 100)}% the same as an original row. "
+                                "Replace it with a new row built from the job "
+                                "description's responsibilities and technology stack; "
+                                "keep only the entry's core business."
+                            ),
+                        )
+                    )
+    return issues
+
+
 def _render_problems(hard: list[CreateCheckItem]) -> str:
     return "\n".join(f"- {item.detail}" for item in hard)
 
@@ -658,39 +961,40 @@ def page_gap_problems(layout: LayoutMeasurement, status: str, target_pages: int)
     return f"- {now} It is too short: write more rows under the existing entries."
 
 
-def content_from_data(data: dict[str, Any]) -> dict[str, Any]:
-    """A resume as the create prompt's draft JSON (result rows get a "-> " prefix)."""
+def content_from_data(data: dict[str, Any], *, heavy: bool = False) -> dict[str, Any]:
+    """A resume as the create prompt's draft JSON (result rows get a "-> " prefix).
+
+    With ``heavy`` the work entries carry no title (they keep their own) and the
+    personal projects with rows are listed too.
+    """
     work: list[dict[str, Any]] = []
     for index, entry in enumerate(data.get("workExperience") or []):
         if not isinstance(entry, dict):
             continue
-        styles = entry.get("descriptionStyles")
-        rows: list[str] = []
-        for row_index, row in enumerate(entry.get("description") or []):
-            if not isinstance(row, str):
-                continue
-            is_result = (
-                isinstance(styles, list)
-                and row_index < len(styles)
-                and styles[row_index] == "result"
-            )
-            rows.append(f"-> {row}" if is_result else row)
-        work.append(
-            {
+        item: dict[str, Any] = {"index": index, "description": _prompt_rows(entry)}
+        if not heavy:
+            item = {
                 "index": index,
                 "title": str(entry.get("title") or ""),
-                "description": rows,
+                "description": item["description"],
             }
-        )
+        work.append(item)
     additional = data.get("additional") or {}
     skills = [s for s in additional.get("technicalSkills") or [] if isinstance(s, str)]
     personal = data.get("personalInfo") or {}
-    return {
+    content: dict[str, Any] = {
         "title": str(personal.get("title") or ""),
         "summary": str(data.get("summary") or ""),
         "workExperience": work,
         "technicalSkills": skills,
     }
+    if heavy:
+        content["personalProjects"] = [
+            {"index": project["index"], "description": _prompt_rows(entry)}
+            for project in build_project_skeleton(data)
+            for entry in [data["personalProjects"][project["index"]]]
+        ]
+    return content
 
 
 async def repair_created_length(
@@ -707,6 +1011,7 @@ async def repair_created_length(
     max_bullets_per_entry: int | None,
     description_format: str,
     business_layout: bool = False,
+    heavy: bool = False,
 ) -> dict[str, Any] | None:
     """One length-fit round for a created resume: the create repair prompt with the
     page gap as the problem.
@@ -740,25 +1045,56 @@ async def repair_created_length(
     if block:
         problems = f"{problems}\n{block}"
 
-    def validator(result: dict[str, Any]) -> dict[str, Any]:
-        return _validate_created_shape(result, expected_indices)
+    project_skeleton = build_project_skeleton(data) if heavy else []
+    project_indices = {project["index"] for project in project_skeleton}
 
-    prompt = CREATE_RESUME_REPAIR_PROMPT.format(
-        output_language=get_language_name(language),
-        problems=problems,
-        style_rules=render_style_rules(
+    def validator(result: dict[str, Any]) -> dict[str, Any]:
+        return _validate_created_shape(
+            result,
+            expected_indices,
+            heavy=heavy,
+            expected_project_indices=project_indices,
+        )
+
+    style_rules = (
+        render_style_rules(
             profile,
             targets,
             same_language=same_language,
             budgeted=True,
             business_layout=business_layout,
+            heavy=heavy,
         )
-        or "- (no specific style rules)",
-        style_sample=sample_text,
-        job_description=sanitized_jd,
-        work_skeleton=render_work_skeleton(skeleton, targets),
-        previous_draft=json.dumps(content_from_data(data), ensure_ascii=False),
+        or "- (no specific style rules)"
     )
+    if heavy:
+        prompt = HEAVY_RESUME_REPAIR_PROMPT.format(
+            output_language=get_language_name(language),
+            problems=problems,
+            style_rules=style_rules,
+            style_sample=sample_text,
+            job_description=sanitized_jd,
+            work_skeleton=render_heavy_work_skeleton(data, skeleton, targets),
+            project_skeleton=render_project_skeleton(
+                data,
+                project_skeleton,
+                project_row_targets(data, project_skeleton, max_bullets_per_entry),
+            ),
+            master_skills=render_master_skills(data),
+            previous_draft=json.dumps(
+                content_from_data(data, heavy=True), ensure_ascii=False
+            ),
+        )
+    else:
+        prompt = CREATE_RESUME_REPAIR_PROMPT.format(
+            output_language=get_language_name(language),
+            problems=problems,
+            style_rules=style_rules,
+            style_sample=sample_text,
+            job_description=sanitized_jd,
+            work_skeleton=render_work_skeleton(skeleton, targets),
+            previous_draft=json.dumps(content_from_data(data), ensure_ascii=False),
+        )
     result = await complete_json(
         prompt=prompt,
         system_prompt="You are an expert resume writer. Output only valid JSON.",
@@ -774,6 +1110,7 @@ async def repair_created_length(
         same_language=same_language,
         from_budget=True,
         business_layout=business_layout,
+        heavy=heavy,
     )
     if any(item.code == "sample_overlap" for item in hard):
         logger.info("Create length fit: repair copied the style sample; discarded")
@@ -784,6 +1121,7 @@ async def repair_created_length(
         role_title=str((data.get("personalInfo") or {}).get("title") or ""),
         max_bullets_per_entry=max_bullets_per_entry,
         business_layout=business_layout,
+        heavy=heavy,
     )
     merged["additional"] = copy.deepcopy(data.get("additional") or {})
     return ResumeData.model_validate(merged).model_dump()
@@ -805,8 +1143,14 @@ async def generate_created_content(
     max_bullets_per_entry: int | None,
     budget: ContentBudget | None = None,
     business_layout: bool = False,
+    heavy: bool = False,
 ) -> tuple[dict[str, Any], list[CreateCheckItem]]:
     """Generate create-mode content, check it, repair once if needed.
+
+    ``heavy`` rewrites the candidate's own rows instead of writing new entries: the
+    prompt shows each work entry's title and original rows and each personal
+    project's rows, the work titles are kept, a row count defaults to the entry's own
+    and the skills are written as at most three labeled rows.
 
     ``budget`` (the content budget planned on the master's layout) replaces the style
     sample's bullet counts and length rules in the prompt: its row counts are the
@@ -825,12 +1169,21 @@ async def generate_created_content(
 
     skeleton = build_work_skeleton(master_data)
     expected_indices = {entry["index"] for entry in skeleton}
-    targets = budget_row_targets(
-        budget,
-        skeleton,
-        bullet_targets(profile, len(skeleton), max_bullets_per_entry),
-        max_bullets_per_entry,
-    )
+    if heavy:
+        own_rows = [
+            max(1, len(_prompt_rows(master_data["workExperience"][entry["index"]])))
+            for entry in skeleton
+        ]
+        targets = budget_row_targets(budget, skeleton, own_rows, max_bullets_per_entry)
+    else:
+        targets = budget_row_targets(
+            budget,
+            skeleton,
+            bullet_targets(profile, len(skeleton), max_bullets_per_entry),
+            max_bullets_per_entry,
+        )
+    project_skeleton = build_project_skeleton(master_data) if heavy else []
+    project_indices = {project["index"] for project in project_skeleton}
     from_budget = budget is not None
     same_language = profile.language == language
 
@@ -842,25 +1195,54 @@ async def generate_created_content(
         same_language=same_language,
         budgeted=from_budget,
         business_layout=business_layout,
+        heavy=heavy,
     )
-    skeleton_text = render_work_skeleton(skeleton, targets)
+    if heavy:
+        skeleton_text = render_heavy_work_skeleton(master_data, skeleton, targets)
+        project_text = render_project_skeleton(
+            master_data,
+            project_skeleton,
+            project_row_targets(master_data, project_skeleton, max_bullets_per_entry),
+        )
+        skills_text = render_master_skills(master_data)
+    else:
+        skeleton_text = render_work_skeleton(skeleton, targets)
     keywords_str = _prepare_keywords_for_prompt(job_keywords)
     length_budget = render_create_budget(budget, max_bullets_per_entry, business_layout)
 
     def validator(result: dict[str, Any]) -> dict[str, Any]:
-        return _validate_created_shape(result, expected_indices)
+        return _validate_created_shape(
+            result,
+            expected_indices,
+            heavy=heavy,
+            expected_project_indices=project_indices,
+        )
 
-    prompt = CREATE_RESUME_PROMPT.format(
-        output_language=output_language,
-        style_rules=style_rules or "- (no specific style rules)",
-        style_sample=sample_text,
-        job_description=sanitized_jd,
-        job_keywords=keywords_str,
-        work_skeleton=skeleton_text,
-        length_budget=length_budget,
-    )
+    if heavy:
+        prompt = HEAVY_RESUME_PROMPT.format(
+            output_language=output_language,
+            style_rules=style_rules or "- (no specific style rules)",
+            style_sample=sample_text,
+            job_description=sanitized_jd,
+            job_keywords=keywords_str,
+            work_skeleton=skeleton_text,
+            project_skeleton=project_text,
+            master_skills=skills_text,
+            length_budget=length_budget,
+        )
+    else:
+        prompt = CREATE_RESUME_PROMPT.format(
+            output_language=output_language,
+            style_rules=style_rules or "- (no specific style rules)",
+            style_sample=sample_text,
+            job_description=sanitized_jd,
+            job_keywords=keywords_str,
+            work_skeleton=skeleton_text,
+            length_budget=length_budget,
+        )
     logger.info(
-        "Create mode: generating %d entries, bullet targets %s, same_language=%s",
+        "%s mode: generating %d entries, bullet targets %s, same_language=%s",
+        "Heavy" if heavy else "Create",
         len(skeleton),
         targets,
         same_language,
@@ -882,7 +1264,10 @@ async def generate_created_content(
         same_language=same_language,
         from_budget=from_budget,
         business_layout=business_layout,
+        heavy=heavy,
     )
+    if heavy:
+        hard += heavy_copy_issues(result, master_data)
 
     logger.info(
         "Create mode first draft: %d hard, %d soft issue(s) %s",
@@ -900,15 +1285,28 @@ async def generate_created_content(
     if business_layout:
         # The repair prompt has no budget block: carry the paragraph rules here.
         problems = "\n".join([problems, *business_layout_rules(create_mode=True)])
-    repair_prompt = CREATE_RESUME_REPAIR_PROMPT.format(
-        output_language=output_language,
-        problems=problems,
-        style_rules=style_rules or "- (no specific style rules)",
-        style_sample=sample_text,
-        job_description=sanitized_jd,
-        work_skeleton=skeleton_text,
-        previous_draft=_json.dumps(result, ensure_ascii=False),
-    )
+    if heavy:
+        repair_prompt = HEAVY_RESUME_REPAIR_PROMPT.format(
+            output_language=output_language,
+            problems=problems,
+            style_rules=style_rules or "- (no specific style rules)",
+            style_sample=sample_text,
+            job_description=sanitized_jd,
+            work_skeleton=skeleton_text,
+            project_skeleton=project_text,
+            master_skills=skills_text,
+            previous_draft=_json.dumps(result, ensure_ascii=False),
+        )
+    else:
+        repair_prompt = CREATE_RESUME_REPAIR_PROMPT.format(
+            output_language=output_language,
+            problems=problems,
+            style_rules=style_rules or "- (no specific style rules)",
+            style_sample=sample_text,
+            job_description=sanitized_jd,
+            work_skeleton=skeleton_text,
+            previous_draft=_json.dumps(result, ensure_ascii=False),
+        )
     try:
         repaired = await complete_json(
             prompt=repair_prompt,
@@ -929,7 +1327,14 @@ async def generate_created_content(
         same_language=same_language,
         from_budget=from_budget,
         business_layout=business_layout,
+        heavy=heavy,
     )
+    if heavy:
+        # Still close to the master after the repair: a note, not another call.
+        soft2 += [
+            item.model_copy(update={"severity": "warning"})
+            for item in heavy_copy_issues(repaired, master_data)
+        ]
     checks = hard2 + soft2
     logger.info(
         "Create mode after repair: %d hard, %d soft issue(s) remain %s",
