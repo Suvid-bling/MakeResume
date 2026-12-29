@@ -174,6 +174,10 @@ class LengthPlan:
     renders: int = 0
     # Work entries are written as business paragraphs (see ``business_layout``).
     business_layout: bool = False
+    # Requested work experience percentage of the work and project lines, and the
+    # user's per-entry bullet cap, which bounds what balancing may add.
+    work_share: int | None = None
+    max_rows_per_entry: int | None = None
 
     @property
     def planned_data(self) -> dict[str, Any]:
@@ -196,6 +200,8 @@ def _unmeasured_budget(
     job_keywords: dict[str, Any],
     description_format: str,
     business_layout: bool,
+    work_share: int | None = None,
+    max_rows_per_entry: int | None = None,
 ) -> ContentBudget:
     """A budget with no page target and no render: every entry keeps its length."""
     return plan_budget(
@@ -206,6 +212,8 @@ def _unmeasured_budget(
         job_keywords=job_keywords,
         description_format=description_format,
         business_layout=business_layout,
+        work_share=work_share,
+        max_rows_per_entry=max_rows_per_entry,
     )
 
 
@@ -220,6 +228,8 @@ async def plan_length(
     scores: dict[BulletKey, float] | None = None,
     drop_skills: bool = True,
     business_layout: bool = False,
+    work_share: int | None = None,
+    max_rows_per_entry: int | None = None,
 ) -> LengthPlan:
     """Probe ``data``, drop what the page target needs, plan the content budget.
 
@@ -232,14 +242,28 @@ async def plan_length(
     ``business_layout`` always plans a budget (the paragraph rules ride in it), with no
     page target and when the page cannot be measured too: then the lengths stay as they
     are and only the paragraph rules apply.
+
+    ``work_share`` (the work / projects balance) likewise always plans a budget: the
+    total length is kept or fitted to the page and split between the two sections.
     """
     plan = LengthPlan(
-        target_pages, description_format, data, business_layout=business_layout
+        target_pages,
+        description_format,
+        data,
+        business_layout=business_layout,
+        work_share=work_share,
+        max_rows_per_entry=max_rows_per_entry,
     )
     if target_pages is None or page_fit is None:
-        if description_format == "text" or business_layout:
+        if description_format == "text" or business_layout or work_share is not None:
             plan.budget = _unmeasured_budget(
-                data, scores, job_keywords, description_format, business_layout
+                data,
+                scores,
+                job_keywords,
+                description_format,
+                business_layout,
+                work_share,
+                max_rows_per_entry,
             )
         return plan
 
@@ -250,9 +274,15 @@ async def plan_length(
         logger.warning(
             "Content budget skipped; the resume could not be measured: %s", e
         )
-        if business_layout:
+        if business_layout or work_share is not None:
             plan.budget = _unmeasured_budget(
-                data, scores, job_keywords, description_format, business_layout
+                data,
+                scores,
+                job_keywords,
+                description_format,
+                business_layout,
+                work_share,
+                max_rows_per_entry,
             )
         return plan
     plan.renders = 1
@@ -285,6 +315,8 @@ async def plan_length(
         job_keywords=job_keywords,
         description_format=description_format,
         business_layout=business_layout,
+        work_share=work_share,
+        max_rows_per_entry=max_rows_per_entry,
     )
     logger.info(
         "Content budget: status=%s pages=%d fill=%.2f delta_lines=%d dropped=%d "
@@ -488,6 +520,8 @@ async def run_tailor_length_fit(
             job_keywords=job_keywords,
             description_format=plan.description_format,
             business_layout=plan.business_layout,
+            work_share=plan.work_share,
+            max_rows_per_entry=plan.max_rows_per_entry,
         )
         if budget.status == "fit" or not (budget.budgeted_paths() or budget.drops):
             return None

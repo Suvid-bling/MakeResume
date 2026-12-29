@@ -43,6 +43,16 @@ import {
   type TailorLengthSettings,
   type TailorPageLimit,
 } from '@/lib/utils/tailor-length-settings';
+import {
+  DEFAULT_WORK_SHARE,
+  buildSectionBalanceOption,
+  isSectionBalanceAvailable,
+  readBalanceEnabled,
+  readWorkShare,
+  writeBalanceEnabled,
+  writeWorkShare,
+} from '@/lib/utils/section-balance';
+import { SectionBalanceSlider } from '@/components/common/section-balance-slider';
 import { DEFAULT_TEMPLATE_SETTINGS, type TemplateType } from '@/lib/types/template-settings';
 import {
   fetchPromptConfig,
@@ -148,6 +158,24 @@ export default function TailorPage() {
   };
   // Saved on, and the chosen mode rewrites rows (Light nudge does not).
   const businessLayoutOn = businessLayout && isBusinessLayoutAvailable(selectedPromptId);
+  // Work / projects balance; loaded from storage after mount.
+  const [balanceEnabled, setBalanceEnabled] = useState(false);
+  const [workShare, setWorkShare] = useState(DEFAULT_WORK_SHARE);
+  useEffect(() => {
+    setBalanceEnabled(readBalanceEnabled());
+    setWorkShare(readWorkShare());
+  }, []);
+  const updateBalanceEnabled = (enabled: boolean) => {
+    setBalanceEnabled(enabled);
+    writeBalanceEnabled(enabled);
+  };
+  const updateWorkShare = (share: number) => {
+    setWorkShare(share);
+    writeWorkShare(share);
+  };
+  const balanceAvailable = isSectionBalanceAvailable(selectedPromptId);
+  const balanceOn = balanceEnabled && balanceAvailable;
+
   // "create" and "heavy" both run the create pipeline: a style sample, its checks panel.
   const usesStyleSample = selectedPromptId === 'create' || selectedPromptId === 'heavy';
   const [missingDiffError, setMissingDiffError] = useState<string | null>(null);
@@ -399,6 +427,7 @@ export default function TailorPage() {
       const result = await previewImproveResume(resumeId, jobId, selectedPromptId, {
         ...buildPreviewLengthOptions(tailorLength, toPageFitSettings(templateSettings, locale)),
         ...buildBusinessLayoutOption(businessLayout, selectedPromptId),
+        ...buildSectionBalanceOption(balanceEnabled, workShare, selectedPromptId),
         progressId,
         ...(usesStyleSample && selectedStyleId ? { styleSampleId: selectedStyleId } : {}),
       });
@@ -880,6 +909,25 @@ export default function TailorPage() {
             }
             disabled={isLoading || !isBusinessLayoutAvailable(selectedPromptId)}
           />
+
+          <ToggleSwitch
+            checked={balanceOn}
+            onCheckedChange={updateBalanceEnabled}
+            label={t('tailor.length.balanceToggleLabel')}
+            description={
+              balanceAvailable
+                ? t('tailor.length.balanceToggleDescription')
+                : t('tailor.length.balanceNudge')
+            }
+            disabled={isLoading || !balanceAvailable}
+          />
+          {balanceOn && (
+            <SectionBalanceSlider
+              value={workShare}
+              onChange={updateWorkShare}
+              disabled={isLoading}
+            />
+          )}
 
           <div className="space-y-2">
             <Label htmlFor="job-description">{t('tailor.pasteJobDescription')}</Label>

@@ -87,7 +87,11 @@ from app.services.budget_acceptance import (
 )
 from app.services.bullet_selector import SELECTABLE_SECTIONS
 from app.services.business_layout import apply_business_layout
-from app.services.content_budget import ContentBudget, render_style_caps
+from app.services.content_budget import (
+    ContentBudget,
+    render_style_caps,
+    section_split,
+)
 from app.services.cover_letter import (
     generate_cover_letter,
     generate_outreach_message,
@@ -117,7 +121,12 @@ from app.services.length_flow import (
     run_create_length_fit,
     run_tailor_length_fit,
 )
-from app.services.page_fit import page_limit, render_drafts, resume_print_url
+from app.services.page_fit import (
+    LayoutMeasurement,
+    page_limit,
+    render_drafts,
+    resume_print_url,
+)
 from app.services.parser import (
     MAX_EXTRACTED_TEXT_BYTES,
     MAX_PDF_PREFLIGHT_PAGES,
@@ -1465,6 +1474,30 @@ async def _run_preview_with_progress(
         _raise_improve_error("preview", progress["stage"], e, detail)
 
 
+def _report_work_share(
+    length_fit: LengthFitSummary | None,
+    *,
+    requested: int | None,
+    data: dict[str, Any],
+    layout: LayoutMeasurement | None,
+    target_pages: int | None,
+) -> LengthFitSummary | None:
+    """Add the requested and the achieved work / projects balance to the summary.
+
+    The page target wins over the balance, so the two can differ."""
+    if requested is None:
+        return length_fit
+    achieved = section_split(data, layout)
+    if achieved is None:  # one of the sections has no rows
+        return length_fit
+    summary = length_fit or LengthFitSummary(
+        target_pages=target_pages, status="skipped"
+    )
+    summary.work_share_requested = requested
+    summary.work_share = achieved
+    return summary
+
+
 async def _improve_preview_flow(
     *,
     request: ImproveResumeRequest,
@@ -1523,10 +1556,14 @@ async def _improve_preview_flow(
     )
     # Business paragraphs: Light nudge never rewrites rows, so it ignores the switch.
     business_layout = request.business_layout and prompt_id != "nudge"
+    work_share = request.work_share if prompt_id != "nudge" else None
     length_plan: LengthPlan | None = None
     pre_plan_data = original_resume_data  # after bullet selection, before the budget
     if original_resume_data and (
-        target_pages is not None or description_format == "text" or business_layout
+        target_pages is not None
+        or description_format == "text"
+        or business_layout
+        or work_share is not None
     ):
         progress["stage"] = "plan_content_budget"
         try:
@@ -1545,6 +1582,8 @@ async def _improve_preview_flow(
                     else None
                 ),
                 business_layout=business_layout,
+                work_share=work_share,
+                max_rows_per_entry=request.max_bullets_per_entry,
             )
         except (AIOperationDeadlineExceeded, PromptSizeError):
             raise
@@ -1779,17 +1818,29 @@ async def _improve_preview_flow(
     )
     length_fit: LengthFitSummary | None = None
     length_fit_ran = False
+    fit_layout: LayoutMeasurement | None = None
     if original_resume_data and length_plan is not None and length_plan.target_pages:
         progress["stage"] = "fit_resume_length"
+        selection_restorable = (
+            bullet_selection is not None
+            and request.max_bullets_per_entry is None
+            and bullet_selection.trimmed_for_fit > 0
+        )
         row_restore = (
             build_row_restore(full_master_data, pre_plan_data, selection_scores)
-            if (
-                bullet_selection is not None
-                and request.max_bullets_per_entry is None
-                and bullet_selection.trimmed_for_fit > 0
-            )
+            if selection_restorable
             else None
         )
+        budget = length_plan.budget
+        if budget is not None and budget.work_share is not None and budget.drops:
+            # Balancing removes bullets before the other section has grown. They
+            # must be able to come back: the page target wins over the balance.
+            full = full_master_data if selection_restorable else pre_plan_data
+            row_restore = build_row_restore(
+                full,
+                length_plan.planned_data,
+                remap_scores(full, full_master_data, selection_scores),
+            )
         try:
             fit = await run_tailor_length_fit(
                 improved_data,
@@ -1813,6 +1864,7 @@ async def _improve_preview_flow(
             improved_data = fit.data
             registered_source = fit.source
             length_fit = fit.summary
+            fit_layout = fit.layout
             length_review_paths.extend(fit.summary.review_paths)
             if bullet_selection is not None and fit.layout is not None:
                 bullet_selection.final_check = "ok"
@@ -1830,6 +1882,13 @@ async def _improve_preview_flow(
             review_paths=list(dict.fromkeys(length_review_paths)),
         )
 
+    length_fit = _report_work_share(
+        length_fit,
+        requested=work_share,
+        data=improved_data,
+        layout=fit_layout,
+        target_pages=target_pages,
+    )
     if (
         not length_fit_ran
         and bullet_selection is not None
@@ -1928,6 +1987,11 @@ CREATE_MODE_WARNING = (
     "written from the job description for simulation. They are not verified "
     "against your master resume."
 )
+CREATE_PROJECTS_WARNING = (
+    "CREATE_MODE: Project bullets were also changed to reach the requested work / "
+    "projects balance. Check them against what you actually did."
+)
+
 HEAVY_MODE_WARNING = (
     "HEAVY_MODE: This resume's summary, work and project bullets and skills were "
     "rewritten toward the job description's business scenarios and technology "
@@ -2006,8 +2070,14 @@ async def _create_preview_flow(
     )
     # Business paragraphs: one paragraph per business, the result optional at its end.
     business_layout = request.business_layout
+    work_share = request.work_share
     create_plan: LengthPlan | None = None
-    if target_pages is not None or description_format == "text" or business_layout:
+    if (
+        target_pages is not None
+        or description_format == "text"
+        or business_layout
+        or work_share is not None
+    ):
         progress["stage"] = "plan_content_budget"
         try:
             create_plan = await plan_length(
@@ -2019,6 +2089,8 @@ async def _create_preview_flow(
                 job_description=job["content"],
                 drop_skills=False,
                 business_layout=business_layout,
+                work_share=work_share,
+                max_rows_per_entry=request.max_bullets_per_entry,
             )
         except (AIOperationDeadlineExceeded, PromptSizeError):
             raise
@@ -2028,6 +2100,10 @@ async def _create_preview_flow(
     # reach the page target are gone from it; the skills are written fresh).
     skeleton_data = create_plan.data if create_plan is not None else master_data
     create_budget = create_plan.budget if create_plan is not None else None
+    balancing = create_budget is not None and create_budget.work_share is not None
+    if balancing:
+        # Projects the LLM does not rewrite take the planned bullet drops as they are.
+        skeleton_data = create_plan.planned_data
 
     progress["stage"] = "generate_created_resume"
     draft, checks = await generate_created_content(
@@ -2054,6 +2130,11 @@ async def _create_preview_flow(
         max_bullets_per_entry=request.max_bullets_per_entry,
         business_layout=business_layout,
         **({"heavy": True} if heavy else {}),
+        **(
+            {"project_indices": create_budget.planned_project_indexes()}
+            if balancing
+            else {}
+        ),
     )
 
     response_warnings: list[str] = [
@@ -2105,6 +2186,7 @@ async def _create_preview_flow(
     # (Skills/Awards/Certifications first, then at most one repair call per round).
     length_fit: LengthFitSummary | None = None
     final_pages: int | None = None
+    fit_layout: LayoutMeasurement | None = None
     if create_plan is not None and create_plan.target_pages and request.page_fit:
         progress["stage"] = "fit_resume_length"
 
@@ -2122,6 +2204,7 @@ async def _create_preview_flow(
                 max_bullets_per_entry=request.max_bullets_per_entry,
                 description_format=description_format,
                 business_layout=business_layout,
+                work_share=work_share,
                 **({"heavy": True} if heavy else {}),
             )
 
@@ -2148,6 +2231,20 @@ async def _create_preview_flow(
                     finalize_ai_resume(fitted, fitted, allow_appended_rows=True)
                 ).model_dump()
 
+    length_fit = _report_work_share(
+        length_fit,
+        requested=work_share,
+        data=created_data,
+        layout=fit_layout,
+        target_pages=target_pages,
+    )
+    if balancing and not heavy:
+
+        def project_rows(data: dict[str, Any]) -> list[Any]:
+            return [p.get("description") for p in data.get("personalProjects") or []]
+
+        if project_rows(created_data) != project_rows(master_data):
+            response_warnings.append(CREATE_PROJECTS_WARNING)
     if final_pages is None and request.page_fit is not None:
         progress["stage"] = "final_page_check"
         final_pages = await final_page_check(created_data, request.page_fit)

@@ -1,5 +1,8 @@
 """Content budget: how many lines each work entry gets, planned before generation.
 
+With a requested work / projects balance (``work_share``) the project entries are
+planned too, so the two sections split the description lines as asked.
+
 Pure code, no LLM. ``plan_budget`` takes one measured render of the resume
 (``LayoutMeasurement``) and turns the gap to the page target into a target row and
 line count per work entry. ``render_budget_block`` turns that plan into the text that
@@ -55,6 +58,13 @@ ROW_TOLERANCE = 1
 PARAGRAPH_LINES = 2.5
 PARAGRAPH_MAX_LINES = 3
 
+WORK_SECTION = "workExperience"
+PROJECT_SECTION = "personalProjects"
+# A requested work / projects balance may add more rows to an entry than the page
+# target alone would: max(BALANCE_MIN_NEW_ROWS, BALANCE_NEW_ROW_SHARE of its rows).
+BALANCE_MIN_NEW_ROWS = 6
+BALANCE_NEW_ROW_SHARE = 2.0
+
 # Used when the page has no measurement to learn from.
 DEFAULT_LINE_UNITS = {False: 16, True: 36}
 DEFAULT_LINES_PER_PAGE = 50.0
@@ -80,9 +90,9 @@ def count_units(text: str, cjk: bool) -> int:
 
 @dataclass(frozen=True)
 class EntryBudget:
-    """The plan for one work entry. Row and line counts are after ``drops``."""
+    """The plan for one work or project entry. Counts are after ``drops``."""
 
-    path: str  # workExperience[i].description
+    path: str  # workExperience[i].description or personalProjects[i].description
     entry_index: int
     label: str
     mode: BudgetMode
@@ -99,6 +109,10 @@ class EntryBudget:
     result_max_units: int  # a result row: at most RESULT_MAX_LINES line
     weight: float
     dropped_rows: tuple[int, ...] = ()  # source row indexes removed before rewriting
+
+    @property
+    def section(self) -> str:
+        return self.path.split("[", 1)[0]
 
     @property
     def unit(self) -> str:
@@ -144,6 +158,17 @@ class ContentBudget:
     # result at the end of the paragraph): "rows" below then mean paragraphs, no result
     # rows are asked for and a paragraph may take PARAGRAPH_MAX_LINES lines.
     business_layout: bool = False
+    # The requested work experience percentage of the description lines. Set only when
+    # project entries were planned alongside the work entries; None otherwise.
+    work_share: int | None = None
+
+    def planned_project_indexes(self) -> set[int]:
+        """``personalProjects`` indexes whose rows have to be rewritten."""
+        return {
+            item.entry_index
+            for item in self.entries
+            if item.section == PROJECT_SECTION and item.mode != "keep"
+        }
 
     @property
     def shortfall_lines(self) -> int:
@@ -181,12 +206,14 @@ class ContentBudget:
         }
         if self.business_layout:
             result["business_layout"] = True
+        if self.work_share is not None:
+            result["work_share"] = self.work_share
         return result
 
 
 @dataclass
 class _Work:
-    """One work entry while the plan is built."""
+    """One work or project entry while the plan is built."""
 
     index: int
     label: str
@@ -198,6 +225,7 @@ class _Work:
     cjk: bool
     line_units: int
     weight: float
+    section: str = WORK_SECTION
 
     @property
     def total_lines(self) -> int:
@@ -248,10 +276,11 @@ def _recency_ranks(entries: list[tuple[int, dict[str, Any]]]) -> dict[int, int]:
     return {index: rank for rank, index in enumerate(ordered)}
 
 
-def _entry_label(entry: dict[str, Any]) -> str:
-    title = str(entry.get("title") or "").strip()
-    company = str(entry.get("company") or "").strip()
-    return " @ ".join(part for part in (title, company) if part) or "work entry"
+def _entry_label(entry: dict[str, Any], section: str = WORK_SECTION) -> str:
+    work = section == WORK_SECTION
+    keys = ("title", "company") if work else ("role", "name")
+    parts = [str(entry.get(key) or "").strip() for key in keys]
+    return " @ ".join(p for p in parts if p) or ("work entry" if work else "project")
 
 
 def _row_style(styles: Any, index: int) -> str:
@@ -280,14 +309,15 @@ def _line_units_for(layout: LayoutMeasurement) -> dict[bool, int]:
     return result
 
 
-def _collect_work(
+def _collect_entries(
     data: dict[str, Any],
     layout: LayoutMeasurement,
     scores: dict[BulletKey, float],
     line_units: dict[bool, int],
     dropped: set[BulletKey],
+    section: str = WORK_SECTION,
 ) -> list[_Work]:
-    entries = data.get("workExperience")
+    entries = data.get(section)
     if not isinstance(entries, list):
         return []
     candidates = [
@@ -296,6 +326,8 @@ def _collect_work(
         if isinstance(entry, dict)
         and isinstance(entry.get("description"), list)
         and not entry.get("condensed")
+        # A project with no rows has nothing to lengthen truthfully.
+        and (section == WORK_SECTION or entry["description"])
     ]
     ranks = _recency_ranks(candidates)
     measured = layout.rows_by_path()
@@ -305,7 +337,7 @@ def _collect_work(
     work: list[_Work] = []
     for index, entry in candidates:
         description = entry["description"]
-        path = f"workExperience[{index}].description"
+        path = f"{section}[{index}].description"
         entry_cjk = is_cjk_text(" ".join(str(row) for row in description))
         entry_cjk = entry_cjk if description else default_cjk
         units = line_units[entry_cjk]
@@ -315,7 +347,7 @@ def _collect_work(
         row_scores: list[float] = []
         kept: list[int] = []
         for j, raw in enumerate(description):
-            if ("workExperience", index, j) in dropped:
+            if (section, index, j) in dropped:
                 continue
             text = str(raw)
             found = measured.get(f"{path}[{j}]")
@@ -326,14 +358,15 @@ def _collect_work(
             rows.append(text)
             styles.append(_row_style(entry.get("descriptionStyles"), j))
             lines.append(row_lines)
-            row_scores.append(scores.get(("workExperience", index, j), 0.0))
+            row_scores.append(scores.get((section, index, j), 0.0))
             kept.append(j)
         relevance = sum(row_scores) / len(row_scores) if row_scores else 0.0
         weight = (20.0 + relevance) / (1.0 + 0.35 * ranks[index])
         work.append(
             _Work(
                 index=index,
-                label=_entry_label(entry),
+                label=_entry_label(entry, section),
+                section=section,
                 rows=rows,
                 styles=styles,
                 lines=lines,
@@ -380,8 +413,24 @@ def _allocate_cut(works: list[_Work], need: int) -> tuple[dict[int, int], int]:
     return taken, remaining
 
 
+def _new_row_limit(work: _Work, balancing: bool, max_rows: int | None) -> int:
+    """Most rows an expand may add to one entry."""
+    if not balancing:
+        return max(EXPAND_MIN_ROWS, math.ceil(len(work.lines) * EXPAND_SHARE))
+    limit = max(
+        BALANCE_MIN_NEW_ROWS, math.ceil(len(work.lines) * BALANCE_NEW_ROW_SHARE)
+    )
+    if max_rows is not None:  # the user's per-entry bullet cap
+        limit = min(limit, max(0, max_rows - len(work.lines)))
+    return limit
+
+
 def _allocate_add(
-    works: list[_Work], need: int
+    works: list[_Work],
+    need: int,
+    *,
+    balancing: bool = False,
+    max_rows: int | None = None,
 ) -> tuple[dict[int, tuple[int, int]], int]:
     """Spread ``need`` extra lines over entries, most relevant and recent first.
 
@@ -401,8 +450,7 @@ def _allocate_add(
         best: _Work | None = None
         best_key: tuple[float, int] | None = None
         for work in works:
-            cap = max(EXPAND_MIN_ROWS, math.ceil(len(work.lines) * EXPAND_SHARE))
-            if added[work.index][0] >= cap:
+            if added[work.index][0] >= _new_row_limit(work, balancing, max_rows):
                 continue
             key = (work.weight / (added[work.index][0] + 1), -work.index)
             if best_key is None or key > best_key:
@@ -482,7 +530,7 @@ def _entry_budget(
     if result_rows is None:
         result_rows = _wanted_result_rows(work, target_rows, text_format)
     return EntryBudget(
-        path=f"workExperience[{work.index}].description",
+        path=f"{work.section}[{work.index}].description",
         entry_index=work.index,
         label=work.label,
         mode=mode,
@@ -513,6 +561,93 @@ def _estimated_lines(
     return max(1, math.ceil(count_units(text, cjk) / line_units[cjk]))
 
 
+def _drop_and_cut(
+    data: dict[str, Any],
+    layout: LayoutMeasurement,
+    scores: dict[BulletKey, float],
+    line_units: dict[bool, int],
+    need: int,
+    order: list[BulletKey],
+    section: str,
+) -> tuple[list[_Work], list[BulletKey], dict[int, int], int, int]:
+    """Condense ``section`` by ``need`` lines, dropping bullets in ``order`` while
+    condensing alone cannot cover it.
+
+    Returns (entries after the drops, drops, lines cut per entry, lines of ``need``
+    the drops did not free, lines nothing could cover)."""
+    texts = {key: text for key, text, _entry in iter_bullet_rows(data)}
+    drops: list[BulletKey] = []
+    dropped: set[BulletKey] = set()
+    remaining = need
+    while True:
+        works = _collect_entries(data, layout, scores, line_units, dropped, section)
+        cut, shortfall = _allocate_cut(works, remaining)
+        if shortfall <= 0:
+            break
+        key = next((k for k in order if k not in dropped), None)
+        if key is None:
+            break
+        dropped.add(key)
+        drops.append(key)
+        freed = _estimated_lines(key, texts.get(key, ""), layout, line_units)
+        remaining = max(0, remaining - freed)
+    return works, drops, cut, remaining, shortfall
+
+
+def _split_need(
+    sections: dict[str, list[_Work]],
+    need: int,
+    work_share: int,
+    max_rows: int | None,
+) -> dict[str, int]:
+    """Lines each section should gain (+) or lose (-) so work experience ends up with
+    ``work_share`` percent of the description lines while the page still gets ``need``
+    lines. A section that cannot reach its share passes the rest to the other one."""
+    current = {s: sum(w.total_lines for w in ws) for s, ws in sections.items()}
+    total = max(0, sum(current.values()) + need)
+    work_target = round(total * work_share / 100)
+    wanted = {
+        WORK_SECTION: work_target - current[WORK_SECTION],
+        PROJECT_SECTION: total - work_target - current[PROJECT_SECTION],
+    }
+    low = {
+        s: -sum(max(0, w.total_lines - MIN_ROWS) for w in ws)
+        for s, ws in sections.items()
+    }
+    unbounded = 10_000
+    high = {
+        s: unbounded
+        - _allocate_add(ws, unbounded, balancing=True, max_rows=max_rows)[1]
+        for s, ws in sections.items()
+    }
+    got = {s: min(high[s], max(low[s], wanted[s])) for s in sections}
+    for section in sections:
+        leftover = need - sum(got.values())
+        got[section] = min(high[section], max(low[section], got[section] + leftover))
+    return got
+
+
+def section_split(
+    data: dict[str, Any], layout: LayoutMeasurement | None = None
+) -> int | None:
+    """Work experience's percentage of the work and project description lines.
+
+    Lines are the measured ones when ``layout`` has them, else estimates. None when
+    either section has no rows."""
+    layout = layout or LayoutMeasurement(pages=0, last_page_fill=0.0)
+    line_units = _line_units_for(layout)
+    totals = {
+        section: sum(
+            w.total_lines
+            for w in _collect_entries(data, layout, {}, line_units, set(), section)
+        )
+        for section in (WORK_SECTION, PROJECT_SECTION)
+    }
+    if not all(totals.values()):
+        return None
+    return round(100 * totals[WORK_SECTION] / sum(totals.values()))
+
+
 def plan_budget(
     data: dict[str, Any],
     layout: LayoutMeasurement,
@@ -523,6 +658,8 @@ def plan_budget(
     description_format: str = "bullet",
     adjust_lines: int = 0,
     business_layout: bool = False,
+    work_share: int | None = None,
+    max_rows_per_entry: int | None = None,
 ) -> ContentBudget:
     """Plan each work entry's length from one measured render.
 
@@ -546,6 +683,12 @@ def plan_budget(
     target is the line target over ``PARAGRAPH_LINES`` (``paragraph_count``), and an
     entry that is not paragraphs yet is marked ``restructure`` when nothing else
     changes it. Entries already written as paragraphs stay ``keep``.
+
+    With ``work_share`` (10 to 90) and both work entries and projects with rows, the
+    project entries are planned too: work experience gets that percentage of the description lines and
+    projects the rest, on top of the page target (``_split_need``), even on a page that
+    already fits. ``max_rows_per_entry`` bounds the rows that balancing may add.
+    Business paragraphs apply to work entries only.
     """
     text_format = description_format == "text"
     scores = scores if scores is not None else _keyword_scores(data, job_keywords)
@@ -575,117 +718,131 @@ def plan_budget(
             elif status == "under":
                 need = max(need, 1)
 
-    works = _collect_work(data, layout, scores, line_units, set())
-    drops: list[BulletKey] = []
-    dropped_by_entry: dict[int, list[int]] = {}
-    cut: dict[int, int] = {}
-    added: dict[int, tuple[int, int]] = {}
-    shortfall = 0
+    sections = {WORK_SECTION: _collect_entries(data, layout, scores, line_units, set())}
+    if work_share is not None and sections[WORK_SECTION]:
+        projects = _collect_entries(
+            data, layout, scores, line_units, set(), PROJECT_SECTION
+        )
+        if projects:
+            sections[PROJECT_SECTION] = projects
+    balancing = PROJECT_SECTION in sections
 
-    if need < 0:
-        order = trim_order(data, scores)
-        dropped: set[BulletKey] = set()
-        remaining_need = -need
-        while True:
-            works = _collect_work(data, layout, scores, line_units, dropped)
-            cut, shortfall = _allocate_cut(works, remaining_need)
-            if shortfall <= 0:
-                break
-            key = next((k for k in order if k not in dropped), None)
-            if key is None:
-                break
-            row_text = next((t for k, t, _e in iter_bullet_rows(data) if k == key), "")
-            dropped.add(key)
-            drops.append(key)
-            remaining_need = max(
-                0, remaining_need - _estimated_lines(key, row_text, layout, line_units)
-            )
-            if key[0] == "workExperience":
-                dropped_by_entry.setdefault(key[1], []).append(key[2])
-        if shortfall > 0:
-            logger.info(
-                "Content budget: %d lines cannot be cut even after dropping %d bullets",
-                shortfall,
-                len(drops),
-            )
-        # The lines the dropped bullets free count toward the plan's coverage.
-        freed = -need - remaining_need
-        covered = freed + sum(cut.values())
-        planned = -covered
-    elif need > 0:
-        added, shortfall = _allocate_add(works, need)
-        planned = need - shortfall
+    drops: list[BulletKey] = []
+    cuts: dict[str, dict[int, int]] = {}
+    adds: dict[str, dict[int, tuple[int, int]]] = {}
+    planned = 0
+
+    if balancing:
+        assert work_share is not None
+        wanted = _split_need(sections, need, work_share, max_rows_per_entry)
     else:
-        planned = 0
+        wanted = {WORK_SECTION: need}
+
+    for section, lines in wanted.items():
+        if lines < 0:
+            order = trim_order(data, scores)
+            if balancing:
+                order = [key for key in order if key[0] == section]
+            sections[section], section_drops, cuts[section], left, shortfall = (
+                _drop_and_cut(data, layout, scores, line_units, -lines, order, section)
+            )
+            drops.extend(section_drops)
+            if shortfall > 0:
+                logger.info(
+                    "Content budget: %d lines cannot be cut even after dropping "
+                    "%d bullets",
+                    shortfall,
+                    len(section_drops),
+                )
+            # The lines the dropped bullets free count toward the plan's coverage.
+            planned -= (-lines - left) + sum(cuts[section].values())
+        elif lines > 0:
+            adds[section], shortfall = _allocate_add(
+                sections[section],
+                lines,
+                balancing=balancing,
+                max_rows=max_rows_per_entry,
+            )
+            planned += lines - shortfall
 
     entries: list[EntryBudget] = []
-    for work in works:
-        rows = len(work.rows)
-        lines = work.total_lines
-        dropped_rows = tuple(sorted(dropped_by_entry.get(work.index, [])))
-        common: dict[str, Any] = {
-            "text_format": text_format,
-            "dropped": dropped_rows,
-            "business_layout": business_layout,
-        }
-        if need < 0 and cut.get(work.index, 0) > 0:
-            taken = cut[work.index]
-            shorten = sum(max(0, n - 1) for n in work.lines)
-            removed = max(0, taken - shorten)
-            entries.append(
-                _entry_budget(
-                    work,
-                    mode="condense",
-                    target_rows=rows - removed,
-                    target_lines=lines - taken,
-                    **common,
-                )
+    for section, works in sections.items():
+        is_work = section == WORK_SECTION
+        cut = cuts.get(section, {})
+        added = adds.get(section, {})
+        for work in works:
+            rows = len(work.rows)
+            lines = work.total_lines
+            dropped_rows = tuple(
+                sorted(j for s, i, j in drops if s == section and i == work.index)
             )
-        elif need > 0 and added.get(work.index, (0, 0))[1] > 0:
-            new_rows, new_lines = added[work.index]
-            entries.append(
-                _entry_budget(
-                    work,
-                    mode="expand",
-                    target_rows=rows + new_rows,
-                    target_lines=lines + new_lines,
-                    **common,
+            common: dict[str, Any] = {
+                "text_format": text_format,
+                "dropped": dropped_rows,
+                "business_layout": business_layout and is_work,
+            }
+            if cut.get(work.index, 0) > 0:
+                taken = cut[work.index]
+                shorten = sum(max(0, n - 1) for n in work.lines)
+                removed = max(0, taken - shorten)
+                entries.append(
+                    _entry_budget(
+                        work,
+                        mode="condense",
+                        target_rows=rows - removed,
+                        target_lines=lines - taken,
+                        **common,
+                    )
                 )
-            )
-        elif business_layout and rows >= 1 and not _work_laid_out(work):
-            entries.append(
-                _entry_budget(
-                    work,
-                    mode="restructure",
-                    target_rows=rows,
-                    target_lines=lines,
-                    **common,
+            elif added.get(work.index, (0, 0))[1] > 0:
+                new_rows, new_lines = added[work.index]
+                entries.append(
+                    _entry_budget(
+                        work,
+                        mode="expand",
+                        target_rows=rows + new_rows,
+                        target_lines=lines + new_lines,
+                        **common,
+                    )
                 )
-            )
-        elif (
-            not business_layout and text_format and work.result_count == 0 and rows >= 1
-        ):
-            wanted = max(1, round(rows * RESULT_ROW_SHARE))
-            entries.append(
-                _entry_budget(
-                    work,
-                    mode="restructure",
-                    target_rows=rows + wanted,
-                    target_lines=lines,
-                    result_rows=wanted,
-                    **common,
+            elif is_work and business_layout and rows >= 1 and not _work_laid_out(work):
+                entries.append(
+                    _entry_budget(
+                        work,
+                        mode="restructure",
+                        target_rows=rows,
+                        target_lines=lines,
+                        **common,
+                    )
                 )
-            )
-        else:
-            entries.append(
-                _entry_budget(
-                    work,
-                    mode="keep",
-                    target_rows=rows,
-                    target_lines=lines,
-                    **common,
+            elif (
+                is_work
+                and not business_layout
+                and text_format
+                and work.result_count == 0
+                and rows >= 1
+            ):
+                wanted_results = max(1, round(rows * RESULT_ROW_SHARE))
+                entries.append(
+                    _entry_budget(
+                        work,
+                        mode="restructure",
+                        target_rows=rows + wanted_results,
+                        target_lines=lines,
+                        result_rows=wanted_results,
+                        **common,
+                    )
                 )
-            )
+            else:
+                entries.append(
+                    _entry_budget(
+                        work,
+                        mode="keep",
+                        target_rows=rows,
+                        target_lines=lines,
+                        **common,
+                    )
+                )
 
     return ContentBudget(
         target_pages=target_pages,
@@ -701,6 +858,7 @@ def plan_budget(
         drops=tuple(drops),
         line_units=line_units,
         business_layout=business_layout,
+        work_share=work_share if balancing else None,
     )
 
 
@@ -781,6 +939,11 @@ def render_budget_block(
     if budget.status == "unlimited" and not active:
         return ""
     lines: list[str] = ["CONTENT BUDGET (measured on this resume's real layout):"]
+    work_entries = [e for e in budget.entries if e.section == WORK_SECTION]
+    project_entries = [
+        e for e in budget.entries if e.section == PROJECT_SECTION and e.mode != "keep"
+    ]
+    balancing = budget.work_share is not None
     if budget.target_pages is not None:
         state = (
             f"Page target: {budget.target_pages} page(s). Now: {budget.pages} page(s), "
@@ -793,11 +956,26 @@ def render_budget_block(
         else:
             state += (
                 f" Length is on target ({round(FILL_MIN * 100)}% to 100% counts as "
-                "full): keep each entry's length."
+                "full): "
+                + (
+                    "keep the total length and follow the targets below."
+                    if balancing
+                    else "keep each entry's length."
+                )
             )
         lines.append(state)
     else:
-        lines.append("No page target: keep each entry's current length.")
+        lines.append(
+            "No page target: keep the total length and follow the targets below."
+            if balancing
+            else "No page target: keep each entry's current length."
+        )
+    if budget.work_share is not None:
+        lines.append(
+            "Section balance asked by the user: work experience "
+            f"{budget.work_share}%, projects {100 - budget.work_share}% of the "
+            "description lines. The entry targets below already apply it."
+        )
     if not budget.reliable:
         lines.append("(Line counts are estimates.)")
     lines.append(
@@ -824,10 +1002,14 @@ def render_budget_block(
         "" if budget.business_layout else "; action rows and result rows count together"
     )
     lines.append("Work entries:")
-    for entry in budget.entries:
+    for entry in work_entries:
         lines.append(
             "- " + _mode_line(entry, budget.text_format, budget.business_layout)
         )
+    if project_entries:
+        lines.append("Project entries:")
+        for entry in project_entries:
+            lines.append("- " + _mode_line(entry, budget.text_format))
     if agent_mode:
         lines.append(
             "How to apply it: in resume_data, write every work entry's "
@@ -847,6 +1029,11 @@ def render_budget_block(
             "row count the work history above gives for it (plus or minus one"
             f"{together})"
             + (', a result row starting with "-> ".' if result_rows else ".")
+            + (
+                " Do the same for every project listed under Project entries."
+                if project_entries
+                else ""
+            )
         )
     else:
         lines.append(
@@ -881,6 +1068,11 @@ def render_budget_block(
             )
     if budget.business_layout:
         lines.extend(business_layout_rules(create_mode=create_mode))
+        if project_entries:
+            lines.append(
+                "The business layout applies to work entries only: project entries "
+                "keep one row per point."
+            )
     elif "restructure" in modes or (budget.text_format and (active or create_mode)):
         lines.append(
             "RESTRUCTURE: where a row holds an action and its outcome, split it into "

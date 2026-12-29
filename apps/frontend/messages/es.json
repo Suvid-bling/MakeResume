@@ -846,7 +846,10 @@
         "3": "Hasta 3",
         "5": "Hasta 5",
         "all": "Todos"
-      }
+      },
+      "balanceToggleLabel": "Ajustar equilibrio experiencia / proyectos",
+      "balanceToggleDescription": "Reparte el texto descriptivo entre la experiencia laboral y los proyectos. El límite de páginas tiene prioridad.",
+      "balanceNudge": "El ajuste ligero conserva tus líneas tal como están, así que esta opción no se aplica."
     },
     "analyzeJob": "Analizar Trabajo",
     "generateTailored": "Generar CV Personalizado",
@@ -956,7 +959,8 @@
       },
       "reviewTitle": "Requiere revisi?n",
       "reviewHint": "Estas filas van m?s all? de lo que dice tu curr?culum maestro sobre el puesto. Revisa cada una antes de guardar.",
-      "reviewRow": "{entry}, fila {line}"
+      "reviewRow": "{entry}, fila {line}",
+      "balance": "Equilibrio experiencia / proyectos: {actual} (solicitado {requested})"
     },
     "heavyWarning": "La reescritura profunda hace cambios más grandes, así que es más probable que afirme algo que no hiciste. Revisa cada línea antes de guardar.",
     "createWarning": "El modo Crear escribe un currículum simulado: el resumen, los puestos, las viñetas y las habilidades se generan a partir de la descripción del puesto, no de tu historial real. Úsalo para practicar, no como un currículum verídico.",
@@ -1505,7 +1509,8 @@
     "created": {
       "title": "Currículum maestro creado",
       "description": "Tu currículum maestro se creó. Ábrelo para seguir editando."
-    }
+    },
+    "balanceDescription": "Define cuántas viñetas busca el asistente. Se aplica a las respuestas que des a partir de ahora."
   },
   "tracker": {
     "manage": "Gestionar",
@@ -1715,5 +1720,10 @@
       "title": "Mejorar la redacción",
       "prompt": "Usa Resume Matcher para mejorar la redacción del currículum {resumeId}: haz dos rondas de redacción (revisa cada línea con la rúbrica, reescribe las débiles conservando cada hecho, verifica) y guarda."
     }
+  },
+  "sectionBalance": {
+    "label": "Equilibrio experiencia / proyectos",
+    "work": "Experiencia laboral {percent}%",
+    "projects": "Proyectos {percent}%"
   }
 }

@@ -846,7 +846,10 @@
         "3": "Até 3",
         "5": "Até 5",
         "all": "Todos"
-      }
+      },
+      "balanceToggleLabel": "Definir equilíbrio experiência / projetos",
+      "balanceToggleDescription": "Divide o texto descritivo entre experiência profissional e projetos. O limite de páginas tem prioridade.",
+      "balanceNudge": "O ajuste leve mantém suas linhas como estão, então esta opção não se aplica."
     },
     "analyzeJob": "Analisar Vaga",
     "generateTailored": "Gerar Currículo Personalizado",
@@ -956,7 +959,8 @@
       },
       "reviewTitle": "Precisa de revis?o",
       "reviewHint": "Estas linhas v?o al?m do que seu curr?culo mestre diz sobre o cargo. Confira cada uma antes de salvar.",
-      "reviewRow": "{entry}, linha {line}"
+      "reviewRow": "{entry}, linha {line}",
+      "balance": "Equilíbrio experiência / projetos: {actual} (solicitado {requested})"
     },
     "heavyWarning": "A reescrita completa faz mudanças maiores, então tem mais chance de afirmar algo que você não fez. Confira cada linha antes de salvar.",
     "createWarning": "O modo Criar escreve um currículo simulado: o resumo, os cargos, os tópicos e as habilidades são gerados a partir da descrição da vaga, não do seu histórico real. Use para praticar, não como um currículo factual.",
@@ -1505,7 +1509,8 @@
     "created": {
       "title": "Currículo mestre criado",
       "description": "Seu currículo mestre foi criado. Abra-o para continuar editando."
-    }
+    },
+    "balanceDescription": "Define quantos tópicos o assistente busca. Vale para as respostas dadas a partir de agora."
   },
   "tracker": {
     "manage": "Gerenciar",
@@ -1715,5 +1720,10 @@
       "title": "Melhorar a escrita",
       "prompt": "Use o Resume Matcher para melhorar a escrita do currículo {resumeId}: faça duas rodadas de escrita (avalie cada linha pela rubrica, reescreva as fracas mantendo cada fato, verifique) e salve."
     }
+  },
+  "sectionBalance": {
+    "label": "Equilíbrio experiência / projetos",
+    "work": "Experiência profissional {percent}%",
+    "projects": "Projetos {percent}%"
   }
 }

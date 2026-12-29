@@ -131,6 +131,9 @@ export interface LengthFitSummary {
   restored: LengthFitItem[];
   /** Row paths such as `workExperience[0].description[3]` written beyond the master entry. */
   review_paths: string[];
+  /** Work experience's percentage of the work and project lines: asked for, and achieved. */
+  work_share_requested?: number | null;
+  work_share?: number | null;
   stopped: 'fit' | 'max_rounds' | 'timeout' | 'unmeasurable' | 'no_progress' | 'unlimited';
 }
 
@@ -299,6 +302,8 @@ export async function previewImproveResume(
     descriptionFormat?: 'bullet' | 'text';
     /** Write each job as business paragraphs (one per business, result optional at its end). */
     businessLayout?: boolean;
+    /** Work experience's percentage of the work and project text (10 to 90, in tens). */
+    workShare?: number;
     /** Id to follow the live stages with subscribeToProgress. */
     progressId?: string;
     /** Required when promptId is "create": which style sample to write toward. */
@@ -319,6 +324,7 @@ export async function previewImproveResume(
       ? { description_format: options.descriptionFormat }
       : {}),
     ...(options?.businessLayout !== undefined ? { business_layout: options.businessLayout } : {}),
+    ...(options?.workShare !== undefined ? { work_share: options.workShare } : {}),
     ...(options?.styleSampleId ? { style_sample_id: options.styleSampleId } : {}),
   });
 }

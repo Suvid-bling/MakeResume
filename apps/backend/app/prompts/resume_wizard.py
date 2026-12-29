@@ -21,8 +21,8 @@ TRUTHFULNESS RULES (non-negotiable):
 5. Build a GENERAL master resume, not a job-specific tailored one.
 
 CONTENT SHAPE:
-- Work and internship entries: aim for 3 bullets when enough facts exist.
-- Project entries: aim for 2 bullets when enough facts exist.
+- Work and internship entries: aim for {work_bullets} bullets when enough facts exist.
+- Project entries: aim for {project_bullets} bullets when enough facts exist.
 - Skills come only from facts the user gave or existing draft data.
 
 """

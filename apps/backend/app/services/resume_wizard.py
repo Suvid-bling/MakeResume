@@ -37,6 +37,10 @@ from app.services.improver import _sanitize_user_input
 from app.services.resume_wizard_copy import wizard_copy
 
 RESUME_WIZARD_MAX_QUESTIONS = 15
+# Bullets per entry without a requested work / projects balance.
+_WORK_BULLETS = 3
+_PROJECT_BULLETS = 2
+_MAX_ENTRY_BULLETS = 6
 _PROGRESS_BASELINE = 8
 
 _VALID_SECTIONS = {
@@ -403,11 +407,36 @@ def _next_question(
     return ResumeWizardQuestion(text=section_prompt(gap, language), section=gap)
 
 
+def bullet_targets(
+    work_share: int | None, work_entries: int, project_entries: int
+) -> tuple[int, int]:
+    """Bullets to aim for per work entry and per project entry.
+
+    ``work_share`` is work experience's percentage of all work and project bullets.
+    The total stays what the default counts give, so more or fewer entries in one
+    section do not change the balance between the two sections."""
+    if work_share is None:
+        return _WORK_BULLETS, _PROJECT_BULLETS
+    work_entries = max(1, work_entries)
+    project_entries = max(1, project_entries)
+    total = _WORK_BULLETS * work_entries + _PROJECT_BULLETS * project_entries
+
+    def per_entry(share: int, entries: int) -> int:
+        rounded = int(total * share / 100 / entries + 0.5)
+        return min(_MAX_ENTRY_BULLETS, max(1, rounded))
+
+    return (
+        per_entry(work_share, work_entries),
+        per_entry(100 - work_share, project_entries),
+    )
+
+
 async def run_ai_turn(
     state: ResumeWizardState,
     answer_text: str,
     *,
     skip: bool,
+    work_share: int | None = None,
 ) -> ResumeWizardState:
     """Run one adaptive AI turn (answer or skip) and validate the result."""
     section = state.current_question.section
@@ -423,7 +452,14 @@ async def run_ai_turn(
         # (sk-…/AIza…/Bearer …) before the answer reaches the LLM.
         else _scrub_secrets(_sanitize_user_input(answer_text))
     )
+    work_bullets, project_bullets = bullet_targets(
+        work_share,
+        len(state.resume_data.workExperience),
+        len(state.resume_data.personalProjects),
+    )
     prompt = RESUME_WIZARD_TURN_PROMPT.format(
+        work_bullets=work_bullets,
+        project_bullets=project_bullets,
         output_language=get_language_name(language),
         current_section=section,
         resume_json=resume_json,

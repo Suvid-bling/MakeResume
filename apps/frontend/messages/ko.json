@@ -846,7 +846,10 @@
         "3": "최대 3개",
         "5": "최대 5개",
         "all": "전체"
-      }
+      },
+      "balanceToggleLabel": "경력 / 프로젝트 비율 설정",
+      "balanceToggleDescription": "설명 분량을 경력과 프로젝트에 나눕니다. 페이지 제한이 우선합니다.",
+      "balanceNudge": "가벼운 수정은 기존 줄을 그대로 두므로 이 옵션이 적용되지 않습니다."
     },
     "analyzeJob": "채용 공고 분석",
     "generateTailored": "맞춤화된 이력서 생성",
@@ -956,7 +959,8 @@
       },
       "reviewTitle": "?? ??",
       "reviewHint": "? ??? ??? ???? ?? ??? ?? ??? ??? ?????. ???? ?? ??? ?????.",
-      "reviewRow": "{entry}, {line}?? ?"
+      "reviewRow": "{entry}, {line}?? ?",
+      "balance": "경력 / 프로젝트 비율: {actual} (요청 {requested})"
     },
     "heavyWarning": "전면 재작성은 변경이 커서 하지 않은 일을 적을 가능성이 더 높습니다. 저장하기 전에 모든 줄을 확인하세요.",
     "createWarning": "생성 모드는 모의 이력서를 작성합니다. 요약, 직책, 항목, 스킬은 채용 공고에서 생성된 것으로 실제 경력이 아닙니다. 사실에 기반한 이력서가 아니라 연습용으로만 사용하세요.",
@@ -1505,7 +1509,8 @@
     "created": {
       "title": "마스터 이력서 생성 완료",
       "description": "마스터 이력서를 만들었습니다. 이력서를 열어 계속 편집하세요."
-    }
+    },
+    "balanceDescription": "마법사가 목표로 하는 글머리 기호 수를 정합니다. 지금부터 입력하는 답변에 적용됩니다."
   },
   "tracker": {
     "manage": "관리",
@@ -1715,5 +1720,10 @@
       "title": "문장 개선",
       "prompt": "Resume Matcher로 이력서 {resumeId}의 문장을 개선해 줘: 문장 라운드를 두 번 진행하고(모든 줄을 기준에 따라 평가하고, 모든 사실을 유지한 채 약한 줄을 다시 쓰고, 확인), 저장해 줘."
     }
+  },
+  "sectionBalance": {
+    "label": "경력 / 프로젝트 비율",
+    "work": "경력 {percent}%",
+    "projects": "프로젝트 {percent}%"
   }
 }

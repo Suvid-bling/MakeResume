@@ -91,6 +91,8 @@ class ResumeWizardTurnRequest(BaseModel):
     state: ResumeWizardState
     action: ResumeWizardAction
     answer: ResumeWizardAnswer | None = None
+    # Work experience's share of the work and project bullets (projects get the rest).
+    work_share: int | None = Field(None, ge=10, le=90, multiple_of=10)
 
     @model_validator(mode="after")
     def _validate_answer_present(self) -> "ResumeWizardTurnRequest":

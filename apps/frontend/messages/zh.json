@@ -846,7 +846,10 @@
         "3": "最多 3 条",
         "5": "最多 5 条",
         "all": "全部"
-      }
+      },
+      "balanceToggleLabel": "设置工作经历 / 项目经历比例",
+      "balanceToggleDescription": "在工作经历和项目经历之间分配描述文字的篇幅。页数限制优先。",
+      "balanceNudge": "轻微调整会保留原有条目，因此该选项不适用。"
     },
     "analyzeJob": "分析职位",
     "generateTailored": "生成定制简历",
@@ -956,7 +959,8 @@
       },
       "reviewTitle": "????",
       "reviewHint": "???????????????????????????",
-      "reviewRow": "{entry}?? {line} ?"
+      "reviewRow": "{entry}?? {line} ?",
+      "balance": "工作经历 / 项目经历比例：{actual}（设定 {requested}）"
     },
     "heavyWarning": "深度改写会按职位描述虚构业务细节、数字和成果，也可能写出你没用过的工具。公司名、职位名和项目名保持不变。保存前请逐行检查。",
     "createWarning": "直接生成模式会编写一份模拟简历：个人简介、职位名、工作经历要点和技能都是根据职位描述生成的，并非你的真实经历。请仅用于模拟练习，不要作为真实简历使用。",
@@ -1505,7 +1509,8 @@
     "created": {
       "title": "主简历已创建",
       "description": "您的主简历已创建。打开它以继续编辑。"
-    }
+    },
+    "balanceDescription": "决定向导为每段经历写几条要点，对之后提交的回答生效。"
   },
   "tracker": {
     "manage": "管理",
@@ -1715,5 +1720,10 @@
       "title": "改进文字",
       "prompt": "用 Resume Matcher 改进简历 {resumeId} 的文字：进行两轮文字修改（按评分标准评审每一行，在保留所有事实的前提下改写薄弱的行，然后核对），再保存。"
     }
+  },
+  "sectionBalance": {
+    "label": "工作经历 / 项目经历比例",
+    "work": "工作经历 {percent}%",
+    "projects": "项目经历 {percent}%"
   }
 }

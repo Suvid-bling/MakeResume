@@ -10,6 +10,8 @@ import { PageFrame } from '@/components/ui/page-frame';
 import { PageHeader } from '@/components/ui/page-header';
 import { useStatusCache } from '@/lib/context/status-cache';
 import { useTranslations } from '@/lib/i18n';
+import { DEFAULT_WORK_SHARE, readWorkShare, writeWorkShare } from '@/lib/utils/section-balance';
+import { SectionBalanceSlider } from '@/components/common/section-balance-slider';
 import {
   clearResumeWizardDraft,
   readResumeWizardCompletion,
@@ -52,6 +54,11 @@ export function ResumeWizardPage() {
   const [createdResumeId, setCreatedResumeId] = useState<string | null>(null);
   const [draftStorageUnavailable, setDraftStorageUnavailable] = useState(false);
   const [showLeaveWithoutDraftDialog, setShowLeaveWithoutDraftDialog] = useState(false);
+  const [workShare, setWorkShare] = useState(DEFAULT_WORK_SHARE);
+
+  useEffect(() => {
+    setWorkShare(readWorkShare());
+  }, []);
 
   useEffect(() => {
     const completedId = readResumeWizardCompletion();
@@ -96,6 +103,8 @@ export function ResumeWizardPage() {
         state,
         action,
         ...(withAnswer ? { answer: { text: answer.trim() } } : {}),
+        // Only the turns that write content use the balance.
+        ...(action === 'answer' || action === 'skip' ? { work_share: workShare } : {}),
       });
       setState(response.state);
       setAnswer('');
@@ -104,6 +113,11 @@ export function ResumeWizardPage() {
     } finally {
       setIsBusy(false);
     }
+  };
+
+  const updateWorkShare = (share: number) => {
+    setWorkShare(share);
+    writeWorkShare(share);
   };
 
   const handleContinue = () => {
@@ -227,6 +241,15 @@ export function ResumeWizardPage() {
             <Alert tone="error" title={t('common.error')}>
               {errorMessage}
             </Alert>
+          )}
+
+          {(state.step === 'intro' || state.step === 'question') && (
+            <SectionBalanceSlider
+              value={workShare}
+              onChange={updateWorkShare}
+              description={t('resumeWizard.balanceDescription')}
+              disabled={isBusy}
+            />
           )}
 
           {state.step === 'complete' && createdResumeId ? (

@@ -82,11 +82,15 @@ async def resume_wizard_turn(
             return ResumeWizardTurnResponse(state=apply_review(request.state))
 
         if action == "skip":
-            state = await run_ai_turn(request.state, "", skip=True)
+            state = await run_ai_turn(
+                request.state, "", skip=True, work_share=request.work_share
+            )
             return ResumeWizardTurnResponse(state=state)
 
         answer_text = request.answer.text if request.answer else ""
-        state = await run_ai_turn(request.state, answer_text, skip=False)
+        state = await run_ai_turn(
+            request.state, answer_text, skip=False, work_share=request.work_share
+        )
         return ResumeWizardTurnResponse(state=state)
     except (HTTPException, AIOperationDeadlineExceeded, PromptSizeError):
         raise

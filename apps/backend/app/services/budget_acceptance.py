@@ -1,6 +1,6 @@
 """Per-entry acceptance of ``rewrite_rows`` changes made against a content budget.
 
-``rewrite_rows`` replaces ALL rows of one work entry in a single change (inserting rows
+``rewrite_rows`` replaces ALL rows of one work or project entry in a single change (inserting rows
 into the middle of an entry would break row-by-row matching). Each entry is checked on
 its own and kept or reverted as a whole, so one bad entry never costs the others.
 """
@@ -29,7 +29,9 @@ from app.services.writing_quality import scrub_em_dashes
 logger = logging.getLogger(__name__)
 
 REWRITE_ROWS_ACTION = "rewrite_rows"
-_ENTRY_PATH_RE = re.compile(r"^workExperience\[(\d+)\]\.description$")
+_ENTRY_PATH_RE = re.compile(
+    r"^(workExperience|personalProjects)\[(\d+)\]\.description$"
+)
 
 # Why an entry was reverted (also logged server-side; clients get no detail).
 REASON_NOT_BUDGETED = "not_budgeted"
@@ -56,8 +58,8 @@ def entry_indexes(paths: Iterable[str]) -> set[int]:
     found: set[int] = set()
     for path in paths:
         match = _ENTRY_PATH_RE.match(path)
-        if match is not None:
-            found.add(int(match.group(1)))
+        if match is not None and match.group(1) == "workExperience":
+            found.add(int(match.group(2)))
     return found
 
 
@@ -125,18 +127,16 @@ def _all_plain(entry: dict[str, Any]) -> bool:
 
 
 def _master_rows(
-    source_entry: dict[str, Any], master: dict[str, Any] | None
+    source_entry: dict[str, Any], master: dict[str, Any] | None, section: str
 ) -> list[str]:
     """Rows of the master entry that matches ``source_entry`` plus the source's own
     rows (a bullet kept from the master may have been rewritten already)."""
     rows = _entry_rows(source_entry)
-    entries = master.get("workExperience") if isinstance(master, dict) else None
+    entries = master.get(section) if isinstance(master, dict) else None
     if not isinstance(entries, list):
         return rows
     dicts = [entry for entry in entries if isinstance(entry, dict)]
-    index = _matching_source_index(
-        source_entry, dicts, set(range(len(dicts))), "workExperience"
-    )
+    index = _matching_source_index(source_entry, dicts, set(range(len(dicts))), section)
     if index is None:
         return rows
     return [*_entry_rows(dicts[index]), *rows]
@@ -193,7 +193,8 @@ def accept_rewrite_rows(
 ) -> AcceptanceResult:
     """Merge the ``rewrite_rows`` entries that pass their checks into a copy of ``source``.
 
-    ``rewrites`` is ``{"workExperience[i].description": [rows]}`` (see
+    ``rewrites`` is ``{"workExperience[i].description": [rows]}``, with
+    ``personalProjects`` paths when the budget balances work and projects (see
     ``rewrites_from_changes``). ``source`` is the data the budget was planned on, after
     ``budget.apply_drops``. An entry is reverted (left as in ``source``) when it
 
@@ -216,13 +217,14 @@ def accept_rewrite_rows(
     it is mostly not found in the master entry's text.
     """
     result = AcceptanceResult(data=copy.deepcopy(source))
-    entries = result.data.get("workExperience")
     for path, value in rewrites.items():
         match = _ENTRY_PATH_RE.match(path) if isinstance(path, str) else None
+        entries = result.data.get(match.group(1)) if match else None
         if match is None or not isinstance(entries, list):
             result.reverted[str(path)] = REASON_UNKNOWN_ENTRY
             continue
-        index = int(match.group(1))
+        section = match.group(1)
+        index = int(match.group(2))
         entry = entries[index] if index < len(entries) else None
         if not isinstance(entry, dict) or entry.get("condensed"):
             result.reverted[path] = REASON_UNKNOWN_ENTRY
@@ -236,7 +238,8 @@ def accept_rewrite_rows(
             result.reverted[path] = REASON_BAD_VALUE
             continue
         rows, styles = cleaned
-        if business_layout:
+        paragraphs = business_layout and section == "workExperience"
+        if paragraphs:
             rows = layout_rows(value)
             if not rows:
                 result.reverted[path] = REASON_BAD_VALUE
@@ -245,12 +248,12 @@ def accept_rewrite_rows(
         if not plan.min_rows <= len(rows) <= plan.max_rows:
             result.reverted[path] = REASON_ROW_COUNT
             continue
-        source_rows = _entry_rows(source["workExperience"][index])
+        source_rows = _entry_rows(source[section][index])
         if rows == source_rows and (
-            not business_layout or styles == entry.get("descriptionStyles")
+            not paragraphs or styles == entry.get("descriptionStyles")
         ):
             continue  # nothing to merge
-        reference = _master_rows(source["workExperience"][index], master)
+        reference = _master_rows(source[section][index], master, section)
         if not create_mode:
             reference_text = "\n".join(reference)
             if any(_novel_numbers(reference_text, row) for row in rows):
@@ -271,7 +274,7 @@ def accept_rewrite_rows(
                 for j, row in enumerate(rows)
                 if (
                     _paragraph_weakly_grounded(row, reference_text)
-                    if business_layout
+                    if paragraphs
                     else _weakly_grounded(row, reference)
                 )
             )

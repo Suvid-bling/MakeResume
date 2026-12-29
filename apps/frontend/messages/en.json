@@ -846,7 +846,10 @@
         "3": "Up to 3",
         "5": "Up to 5",
         "all": "All"
-      }
+      },
+      "balanceToggleLabel": "Set work / projects balance",
+      "balanceToggleDescription": "Splits the description text between work experience and projects. The page limit comes first.",
+      "balanceNudge": "Light nudge keeps your rows as they are, so this option does not apply."
     },
     "analyzeJob": "Analyze Job",
     "generateTailored": "Generate Tailored Resume",
@@ -956,7 +959,8 @@
       },
       "reviewTitle": "Needs review",
       "reviewHint": "These rows go beyond what your master resume says for the job. Check each one before you save.",
-      "reviewRow": "{entry}, row {line}"
+      "reviewRow": "{entry}, row {line}",
+      "balance": "Work / projects balance: {actual} (asked for {requested})"
     },
     "heavyWarning": "Heavy rewrite invents business details, numbers and results to match the job description, and may name tools you have not used. Company names, job titles and project names stay as they are. Check every line before you save.",
     "createWarning": "Create mode writes a simulated resume: the summary, job titles, bullets and skills are generated from the job description, not from your real history. Use it for practice, not as a factual resume.",
@@ -1505,7 +1509,8 @@
     "created": {
       "title": "Master Resume Created",
       "description": "Your master resume was created. Open it to continue editing."
-    }
+    },
+    "balanceDescription": "Sets how many bullets the wizard aims for. Applies to answers you give from now on."
   },
   "tracker": {
     "manage": "Manage",
@@ -1715,5 +1720,10 @@
       "title": "Improve the writing",
       "prompt": "Use Resume Matcher to improve the writing of resume {resumeId}: run two writing rounds (critique every line against the rubric, rewrite the weak ones keeping every fact, verify), then save."
     }
+  },
+  "sectionBalance": {
+    "label": "Work / projects balance",
+    "work": "Work experience {percent}%",
+    "projects": "Projects {percent}%"
   }
 }

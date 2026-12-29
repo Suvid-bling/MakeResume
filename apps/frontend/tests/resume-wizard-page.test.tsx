@@ -82,6 +82,7 @@ describe('ResumeWizardPage', () => {
         state: expect.objectContaining({ step: 'intro' }),
         action: 'answer',
         answer: { text: "I'm James." },
+        work_share: 60,
       });
     });
     expect(await screen.findByText('Where have you worked?')).toBeInTheDocument();

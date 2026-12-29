@@ -5,7 +5,8 @@ master resume skeleton.
 Unlike the other tailor modes, this one does not go through
 ``app.services.improver.apply_diffs`` or ``refine_resume`` — those enforce
 truthfulness against the master, which "create" explicitly does not follow
-for its generated fields (title, summary, work titles/bullets, skills).
+for its generated fields (title, summary, work titles/bullets, skills, and the
+rows of any project a requested work / projects balance resizes).
 Everything else (company, location, years, entry count, education, projects,
 languages, certifications, awards, customSections, sectionMeta) is copied
 from the master by :func:`merge_created_content`, never touched by the LLM.
@@ -23,6 +24,7 @@ from typing import Any
 
 from app.llm import complete_json
 from app.prompts import (
+    CREATE_PROJECTS_ADDENDUM,
     CREATE_RESUME_PROMPT,
     CREATE_RESUME_REPAIR_PROMPT,
     HEAVY_RESUME_PROMPT,
@@ -146,15 +148,46 @@ def build_project_skeleton(master_data: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def project_row_targets(
-    master_data: dict[str, Any], skeleton: list[dict[str, Any]], cap: int | None
+    master_data: dict[str, Any],
+    skeleton: list[dict[str, Any]],
+    cap: int | None,
+    budget: ContentBudget | None = None,
 ) -> list[int]:
-    """A project keeps its row count (a user's per-entry cap still applies)."""
+    """A project keeps its row count unless the budget balances work and projects
+    (a user's per-entry cap still applies)."""
     entries = master_data.get("personalProjects") or []
     targets: list[int] = []
     for project in skeleton:
         count = len(_prompt_rows(entries[project["index"]]))
+        planned = (
+            budget.entry(f"personalProjects[{project['index']}].description")
+            if budget is not None
+            else None
+        )
+        if planned is not None:
+            count = planned.target_rows
         targets.append(max(1, min(count, cap) if cap is not None else count))
     return targets
+
+
+def rewritten_project_skeleton(
+    master_data: dict[str, Any], budget: ContentBudget | None, *, heavy: bool
+) -> list[dict[str, Any]]:
+    """The projects whose rows the LLM writes: all of them in heavy mode, otherwise
+    only those a work / projects balance resizes."""
+    skeleton = build_project_skeleton(master_data)
+    if heavy:
+        return skeleton
+    planned = budget.planned_project_indexes() if budget is not None else set()
+    return [project for project in skeleton if project["index"] in planned]
+
+
+def _projects_addendum(
+    data: dict[str, Any], skeleton: list[dict[str, Any]], targets: list[int]
+) -> str:
+    return CREATE_PROJECTS_ADDENDUM.format(
+        project_skeleton=render_project_skeleton(data, skeleton, targets)
+    )
 
 
 def render_heavy_work_skeleton(
@@ -387,7 +420,7 @@ def _validate_created_shape(
             f"got {sorted(seen_indices)}"
         )
 
-    if heavy:
+    if heavy or expected_project_indices:
         _validate_project_rows(result, expected_project_indices or set())
 
     skills = result.get("technicalSkills")
@@ -406,7 +439,7 @@ def _validate_project_rows(result: dict[str, Any], expected: set[int]) -> None:
     if projects is None and not expected:
         return
     if not isinstance(projects, list):
-        raise ValueError("heavy response requires a 'personalProjects' list")
+        raise ValueError("response requires a 'personalProjects' list")
     seen: set[int] = set()
     for item in projects:
         if not isinstance(item, dict):
@@ -498,6 +531,7 @@ def merge_created_content(
     max_bullets_per_entry: int | None,
     business_layout: bool = False,
     heavy: bool = False,
+    project_indices: set[int] | None = None,
 ) -> dict[str, Any]:
     """Merge generated ``content`` onto an unmodified copy of ``master_data``.
 
@@ -512,7 +546,8 @@ def merge_created_content(
 
     With ``heavy`` each work entry keeps its own title, the rows of the personal
     projects are replaced too (their names, roles and years stay), and a grouped
-    skills list keeps at most ``HEAVY_MAX_SKILL_ROWS`` labeled rows.
+    skills list keeps at most ``HEAVY_MAX_SKILL_ROWS`` labeled rows. Without
+    ``heavy``, only the projects in ``project_indices`` have their rows replaced.
     """
     result = copy.deepcopy(master_data)
 
@@ -551,7 +586,7 @@ def merge_created_content(
         entry["description"] = bullets
         entry["descriptionStyles"] = styles
 
-    if heavy:
+    if heavy or project_indices:
         by_project = {
             item["index"]: item
             for item in content.get("personalProjects") or []
@@ -560,6 +595,8 @@ def merge_created_content(
         for index, project in enumerate(result.get("personalProjects") or []):
             generated = by_project.get(index)
             if generated is None or not isinstance(project, dict):
+                continue
+            if not heavy and index not in (project_indices or set()):
                 continue
             rows, row_styles = _parse_generated_rows(
                 generated.get("description", []), generated.get("descriptionStyles")
@@ -648,6 +685,7 @@ def check_created_style(
     from_budget: bool = False,
     business_layout: bool = False,
     heavy: bool = False,
+    project_targets: dict[int, int] | None = None,
 ) -> tuple[list[CreateCheckItem], list[CreateCheckItem]]:
     """Hard (repair-worthy) and soft (informational) style/grounding checks.
 
@@ -695,6 +733,26 @@ def check_created_style(
                             else "the style sample suggests"
                         )
                         + f" {target}."
+                    ),
+                )
+            )
+
+    projects = {
+        item["index"]: item
+        for item in content.get("personalProjects") or []
+        if isinstance(item, dict) and isinstance(item.get("index"), int)
+    }
+    for index, target in (project_targets or {}).items():
+        rows = (projects.get(index) or {}).get("description") or []
+        if abs(len(rows) - target) > 1:
+            hard.append(
+                CreateCheckItem(
+                    code="bullet_count_mismatch",
+                    severity="error",
+                    path=f"personalProjects[{index}].description",
+                    detail=(
+                        f"Project {index} has {len(rows)} rows; the content budget "
+                        f"asks for {target}."
                     ),
                 )
             )
@@ -961,6 +1019,17 @@ def page_gap_problems(layout: LayoutMeasurement, status: str, target_pages: int)
     return f"- {now} It is too short: write more rows under the existing entries."
 
 
+def _planned_project_targets(
+    budget: ContentBudget | None,
+    skeleton: list[dict[str, Any]],
+    targets: list[int],
+) -> dict[int, int] | None:
+    """Project row counts to check, only when a balance planned them."""
+    if budget is None or budget.work_share is None:
+        return None
+    return {p["index"]: t for p, t in zip(skeleton, targets, strict=True)}
+
+
 def content_from_data(data: dict[str, Any], *, heavy: bool = False) -> dict[str, Any]:
     """A resume as the create prompt's draft JSON (result rows get a "-> " prefix).
 
@@ -1012,6 +1081,7 @@ async def repair_created_length(
     description_format: str,
     business_layout: bool = False,
     heavy: bool = False,
+    work_share: int | None = None,
 ) -> dict[str, Any] | None:
     """One length-fit round for a created resume: the create repair prompt with the
     page gap as the problem.
@@ -1030,7 +1100,11 @@ async def repair_created_length(
         job_keywords=job_keywords,
         description_format=description_format,
         business_layout=business_layout,
+        work_share=work_share,
+        max_rows_per_entry=max_bullets_per_entry,
     )
+    if budget.work_share is not None:
+        data = budget.apply_drops(data)  # the targets count rows after the drops
     skeleton = build_work_skeleton(data)
     expected_indices = {entry["index"] for entry in skeleton}
     current_rows = [
@@ -1045,8 +1119,11 @@ async def repair_created_length(
     if block:
         problems = f"{problems}\n{block}"
 
-    project_skeleton = build_project_skeleton(data) if heavy else []
+    project_skeleton = rewritten_project_skeleton(data, budget, heavy=heavy)
     project_indices = {project["index"] for project in project_skeleton}
+    project_counts = project_row_targets(
+        data, project_skeleton, max_bullets_per_entry, budget
+    )
 
     def validator(result: dict[str, Any]) -> dict[str, Any]:
         return _validate_created_shape(
@@ -1076,9 +1153,7 @@ async def repair_created_length(
             job_description=sanitized_jd,
             work_skeleton=render_heavy_work_skeleton(data, skeleton, targets),
             project_skeleton=render_project_skeleton(
-                data,
-                project_skeleton,
-                project_row_targets(data, project_skeleton, max_bullets_per_entry),
+                data, project_skeleton, project_counts
             ),
             master_skills=render_master_skills(data),
             previous_draft=json.dumps(
@@ -1095,6 +1170,8 @@ async def repair_created_length(
             work_skeleton=render_work_skeleton(skeleton, targets),
             previous_draft=json.dumps(content_from_data(data), ensure_ascii=False),
         )
+        if project_skeleton:
+            prompt += _projects_addendum(data, project_skeleton, project_counts)
     result = await complete_json(
         prompt=prompt,
         system_prompt="You are an expert resume writer. Output only valid JSON.",
@@ -1111,6 +1188,9 @@ async def repair_created_length(
         from_budget=True,
         business_layout=business_layout,
         heavy=heavy,
+        project_targets=_planned_project_targets(
+            budget, project_skeleton, project_counts
+        ),
     )
     if any(item.code == "sample_overlap" for item in hard):
         logger.info("Create length fit: repair copied the style sample; discarded")
@@ -1122,6 +1202,7 @@ async def repair_created_length(
         max_bullets_per_entry=max_bullets_per_entry,
         business_layout=business_layout,
         heavy=heavy,
+        project_indices=project_indices,
     )
     merged["additional"] = copy.deepcopy(data.get("additional") or {})
     return ResumeData.model_validate(merged).model_dump()
@@ -1182,8 +1263,12 @@ async def generate_created_content(
             bullet_targets(profile, len(skeleton), max_bullets_per_entry),
             max_bullets_per_entry,
         )
-    project_skeleton = build_project_skeleton(master_data) if heavy else []
+    project_skeleton = rewritten_project_skeleton(master_data, budget, heavy=heavy)
     project_indices = {project["index"] for project in project_skeleton}
+    project_counts = project_row_targets(
+        master_data, project_skeleton, max_bullets_per_entry, budget
+    )
+    project_targets = _planned_project_targets(budget, project_skeleton, project_counts)
     from_budget = budget is not None
     same_language = profile.language == language
 
@@ -1200,9 +1285,7 @@ async def generate_created_content(
     if heavy:
         skeleton_text = render_heavy_work_skeleton(master_data, skeleton, targets)
         project_text = render_project_skeleton(
-            master_data,
-            project_skeleton,
-            project_row_targets(master_data, project_skeleton, max_bullets_per_entry),
+            master_data, project_skeleton, project_counts
         )
         skills_text = render_master_skills(master_data)
     else:
@@ -1240,6 +1323,12 @@ async def generate_created_content(
             work_skeleton=skeleton_text,
             length_budget=length_budget,
         )
+    addendum = (
+        _projects_addendum(master_data, project_skeleton, project_counts)
+        if project_skeleton and not heavy
+        else ""
+    )
+    prompt += addendum
     logger.info(
         "%s mode: generating %d entries, bullet targets %s, same_language=%s",
         "Heavy" if heavy else "Create",
@@ -1265,6 +1354,7 @@ async def generate_created_content(
         from_budget=from_budget,
         business_layout=business_layout,
         heavy=heavy,
+        project_targets=project_targets,
     )
     if heavy:
         hard += heavy_copy_issues(result, master_data)
@@ -1307,6 +1397,7 @@ async def generate_created_content(
             work_skeleton=skeleton_text,
             previous_draft=_json.dumps(result, ensure_ascii=False),
         )
+    repair_prompt += addendum
     try:
         repaired = await complete_json(
             prompt=repair_prompt,
@@ -1328,6 +1419,7 @@ async def generate_created_content(
         from_budget=from_budget,
         business_layout=business_layout,
         heavy=heavy,
+        project_targets=project_targets,
     )
     if heavy:
         # Still close to the master after the repair: a note, not another call.

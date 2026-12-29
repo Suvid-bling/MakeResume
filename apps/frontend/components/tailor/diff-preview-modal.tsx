@@ -443,8 +443,17 @@ function LengthFitPanel({
   const { t } = useTranslations();
   const measured =
     summary.status === 'fit' || summary.status === 'over' || summary.status === 'under';
+  const { work_share: workShare, work_share_requested: requested } = summary;
+  const balance =
+    workShare != null && requested != null
+      ? {
+          actual: `${workShare}/${100 - workShare}`,
+          requested: `${requested}/${100 - requested}`,
+        }
+      : null;
   const hasContent =
     measured ||
+    balance !== null ||
     summary.dropped.length > 0 ||
     summary.restored.length > 0 ||
     summary.review_paths.length > 0;
@@ -507,6 +516,12 @@ function LengthFitPanel({
             </p>
           )}
         </div>
+      )}
+
+      {balance && (
+        <p className="mt-2 font-mono text-xs tabular-nums text-ink">
+          {t('tailor.lengthFit.balance', balance)}
+        </p>
       )}
 
       {summary.dropped.length > 0 && (

@@ -883,6 +883,10 @@ class ImproveResumeRequest(BaseModel):
     # result optional at its end) instead of one row per sentence. Off = unchanged
     # behaviour. Ignored by Light nudge, which never rewrites rows.
     business_layout: bool = False
+    # Work experience's percentage of the work and project description lines; the
+    # projects get the rest. None keeps the default allocation. The page target wins
+    # over the balance. Ignored by Light nudge.
+    work_share: int | None = Field(None, ge=10, le=90, multiple_of=10)
     # Client-chosen id for GET /resumes/improve/progress/{id} (live stages).
     progress_id: str | None = Field(None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     # Which style sample to write toward. Required when prompt_id == "create"; for
@@ -932,6 +936,10 @@ class LengthFitSummary(BaseModel):
     restored: list[dict[str, str]] = Field(default_factory=list)
     # Rewritten rows with weak grounding in the master entry ("needs review").
     review_paths: list[str] = Field(default_factory=list)
+    # Work experience's percentage of the work and project lines: the one asked for
+    # and the one the final resume has. Both None when no balance was requested.
+    work_share_requested: int | None = None
+    work_share: int | None = None
     stopped: Literal[
         "fit", "max_rounds", "timeout", "unmeasurable", "no_progress", "unlimited"
     ] = "fit"

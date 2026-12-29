@@ -593,7 +593,7 @@ DIFF_FIXED_ROWS_INSTRUCTION = (
 # the content budget lists (action "rewrite_rows") and changes nothing else.
 LENGTH_STRATEGY_ID = "length"
 DIFF_LENGTH_INSTRUCTION = (
-    "Length fit: this resume misses its page target. Change ONLY the work entries the "
+    "Length fit: this resume misses its page target. Change ONLY the entries the "
     'CONTENT BUDGET lists, each with ONE action "rewrite_rows" change. Do not use any '
     "other action and do not touch the summary, skills or any other entry."
 )
@@ -687,7 +687,7 @@ PATHS you can target:
 - "workExperience[i].description[j]" — a specific bullet (i = entry index, j = bullet index)
 - "workExperience[i].description" — append a new bullet (action: "append"), or reorder that entry's bullets (action: "reorder", value = the entry's original bullets copied exactly in the new order; only when the strategy allows reordering), or, only for an entry the CONTENT BUDGET lists, replace all of its rows at once (action: "rewrite_rows", original: null, value = the complete list of rows, a result row starting with "-> ")
 - "personalProjects[i].description[j]" — a specific project bullet
-- "personalProjects[i].description" — append a new project bullet (action: "append")
+- "personalProjects[i].description" — append a new project bullet (action: "append"), or, only for a project the CONTENT BUDGET lists, replace all of its rows at once (action: "rewrite_rows", same format as for a work entry)
 - "education[i].description" — the education entry's description text (replace only; it is a single string, not a list)
 - "additional.technicalSkills" — reorder the skills list (action: "reorder") or add one verified skill (action: "add_skill")
 - "additional.certificationsTraining" — reorder the certifications list (action: "reorder")
@@ -835,6 +835,15 @@ Output ONLY this JSON object, with one workExperience item per index listed abov
   ],
   "technicalSkills": ["skill one", "skill two"]
 }}"""
+
+# Appended to the create prompts when a work / projects balance changes the length of
+# personal projects, which "create" mode otherwise copies from the master.
+CREATE_PROJECTS_ADDENDUM = """
+
+ALSO write the rows of the personal projects below, because the CONTENT BUDGET changes their length. Each project keeps its name and its purpose (what it is and whom it serves); write its rows for the job description, with the row count listed:
+{project_skeleton}
+Add one more key to the JSON object above, with one item per project index listed here:
+"personalProjects": [{{"index": 0, "description": ["row", "row"]}}]"""
 
 # "heavy" tailor mode: runs through the create pipeline (app/services/resume_creator.py)
 # but starts from the candidate's own entries. Company names, job titles, project

@@ -48,6 +48,8 @@ export interface ResumeWizardTurnRequest {
   state: ResumeWizardState;
   action: ResumeWizardAction;
   answer?: { text: string };
+  /** Work experience's share of the work and project bullets (10 to 90, in tens). */
+  work_share?: number;
 }
 
 export interface ResumeWizardTurnResponse {
