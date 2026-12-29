@@ -808,6 +808,8 @@ class TemplateSettings(BaseModel):
     fontSize: TemplateFontSize = Field(default_factory=TemplateFontSize)
     compactMode: bool = False
     showContactIcons: bool = False
+    # Show the uploaded 1-inch profile photo (GET /photo) in the top-right corner.
+    showPhoto: bool = False
     accentColor: Literal["blue", "green", "orange", "red"] = "blue"
     # How description rows are written: "bullet" draws a marker, "text" starts action
     # rows with "- " and result rows with "-> " as plain text. Saved settings without
@@ -846,6 +848,7 @@ class PageFitSettings(BaseModel):
     bodyFont: Literal["serif", "sans-serif", "mono"] = "sans-serif"
     compactMode: bool = False
     showContactIcons: bool = False
+    showPhoto: bool = False
     accentColor: Literal["blue", "green", "orange", "red"] = "blue"
     descriptionFormat: Literal["bullet", "text"] = "bullet"
     lang: str | None = Field(None, pattern=r"^[a-z]{2}(-[A-Z]{2})?$")

@@ -16,6 +16,7 @@ import { usePagination } from './use-pagination';
 import { PAGE_DIMENSIONS, mmToPx, getContentAreaPx } from '@/lib/constants/page-dimensions';
 import { useTranslations } from '@/lib/i18n';
 import { useLanguage } from '@/lib/context/language-context';
+import { useResumePhoto } from '@/hooks/use-resume-photo';
 
 interface PaginatedPreviewProps {
   resumeData: ResumeData;
@@ -36,6 +37,7 @@ export function PaginatedPreview({ resumeData, settings }: PaginatedPreviewProps
   const { t } = useTranslations();
   // Orders the CJK font fallback so the preview matches the generated PDF.
   const { contentLanguage } = useLanguage();
+  const { photoSrc } = useResumePhoto();
   const measurementRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(DEFAULT_ZOOM);
@@ -202,6 +204,7 @@ export function PaginatedPreview({ resumeData, settings }: PaginatedPreviewProps
             additionalSectionLabels={additionalSectionLabels}
             sectionHeadings={sectionHeadings}
             fallbackLabels={fallbackLabels}
+            photoSrc={photoSrc}
           />
         </div>
 
@@ -236,6 +239,7 @@ export function PaginatedPreview({ resumeData, settings }: PaginatedPreviewProps
                   additionalSectionLabels={additionalSectionLabels}
                   sectionHeadings={sectionHeadings}
                   fallbackLabels={fallbackLabels}
+                  photoSrc={photoSrc}
                 />
               </PageContainer>
             </React.Fragment>

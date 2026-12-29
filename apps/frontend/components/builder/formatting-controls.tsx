@@ -29,6 +29,7 @@ import {
   ACCENT_COLOR_MAP,
 } from '@/lib/types/template-settings';
 import { TemplateThumbnail } from './template-selector';
+import { PhotoUpload } from './photo-upload';
 import { useTranslations } from '@/lib/i18n';
 
 interface FormattingControlsProps {
@@ -115,6 +116,10 @@ export const FormattingControls: React.FC<FormattingControlsProps> = ({ settings
 
   const handleShowContactIconsToggle = (showContactIcons: boolean) => {
     onChange({ ...settings, showContactIcons });
+  };
+
+  const handleShowPhotoToggle = (showPhoto: boolean) => {
+    onChange({ ...settings, showPhoto });
   };
 
   const handleAccentColorChange = (accentColor: AccentColor) => {
@@ -473,6 +478,13 @@ export const FormattingControls: React.FC<FormattingControlsProps> = ({ settings
                 checked={settings.showContactIcons}
                 onCheckedChange={handleShowContactIconsToggle}
               />
+              <ToggleSwitch
+                variant="inline"
+                label={t('builder.formatting.photo.toggle')}
+                checked={Boolean(settings.showPhoto)}
+                onCheckedChange={handleShowPhotoToggle}
+              />
+              {settings.showPhoto && <PhotoUpload />}
             </div>
           </div>
 

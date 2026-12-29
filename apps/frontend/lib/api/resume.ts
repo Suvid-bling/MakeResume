@@ -85,6 +85,7 @@ export interface PageFitSettings {
   bodyFont: string;
   compactMode: boolean;
   showContactIcons: boolean;
+  showPhoto: boolean;
   accentColor: string;
   descriptionFormat: 'bullet' | 'text';
   lang?: string;
@@ -151,6 +152,7 @@ export function toPageFitSettings(settings: TemplateSettings, locale?: string): 
     bodyFont: settings.fontSize.bodyFont,
     compactMode: settings.compactMode,
     showContactIcons: settings.showContactIcons,
+    showPhoto: Boolean(settings.showPhoto),
     accentColor: settings.accentColor,
     descriptionFormat: normalizeDescriptionFormat(settings.descriptionFormat),
     ...(locale ? { lang: locale } : {}),
@@ -410,6 +412,7 @@ export function getResumePdfUrl(
     params.set('bodyFont', settings.fontSize.bodyFont);
     params.set('compactMode', String(settings.compactMode));
     params.set('showContactIcons', String(settings.showContactIcons));
+    params.set('showPhoto', String(Boolean(settings.showPhoto)));
     params.set('accentColor', settings.accentColor);
     params.set('descriptionFormat', normalizeDescriptionFormat(settings.descriptionFormat));
   } else {

@@ -22,6 +22,7 @@ VIVID: dict[str, Any] = {
     },
     "compactMode": True,
     "showContactIcons": True,
+    "showPhoto": True,
     "accentColor": "orange",
     "descriptionFormat": "text",
     "session": "tab-1",

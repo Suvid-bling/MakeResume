@@ -176,6 +176,11 @@ interface ResumeProps {
    * stack so a shared codepoint resolves to the right regional face.
    */
   locale?: string;
+  /**
+   * Data URL (or URL) of the uploaded 1-inch photo. Shown in the top-right corner
+   * when settings.showPhoto is on.
+   */
+  photoSrc?: string | null;
 }
 
 /** The resume without its additional.languages; the stored data is not changed. */
@@ -204,6 +209,7 @@ const Resume: React.FC<ResumeProps> = ({
   sectionHeadings,
   fallbackLabels,
   locale,
+  photoSrc,
 }) => {
   // Languages are never shown: the data stays, no template renders it.
   const resumeData = withoutLanguages(sourceResumeData);
@@ -224,13 +230,19 @@ const Resume: React.FC<ResumeProps> = ({
 
   // Convert settings to CSS variables
   const cssVars = settingsToCssVars(mergedSettings, locale);
+  const showPhoto = Boolean(mergedSettings.showPhoto && photoSrc);
 
   return (
     <DescriptionFormatProvider format={mergedSettings.descriptionFormat}>
       <div
-        className={`${baseStyles['resume-body']} bg-white text-black w-full mx-auto resume-template-${mergedSettings.template}`}
+        className={`${baseStyles['resume-body']} bg-white text-black w-full mx-auto resume-template-${mergedSettings.template}${showPhoto ? ` relative ${baseStyles['has-photo']}` : ''}`}
         style={cssVars}
       >
+        {showPhoto && (
+          // A plain <img>: the source is a data URL and the PDF print page renders it too.
+          // oxlint-disable-next-line next/no-img-element
+          <img src={photoSrc ?? undefined} alt="" className={baseStyles['resume-photo']} />
+        )}
         {mergedSettings.template === 'swiss-single' && (
           <ResumeSingleColumn
             earlierExperienceLabel={sectionHeadings?.earlierExperience}

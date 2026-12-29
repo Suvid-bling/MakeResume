@@ -160,6 +160,7 @@ def page_fit_from_template_settings(
             bodyFont=saved.fontSize.bodyFont,
             compactMode=saved.compactMode,
             showContactIcons=saved.showContactIcons,
+            showPhoto=saved.showPhoto,
             accentColor=saved.accentColor,
             descriptionFormat=saved.descriptionFormat,
             lang=lang,

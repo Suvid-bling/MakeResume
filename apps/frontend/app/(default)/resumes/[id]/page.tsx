@@ -41,6 +41,7 @@ import { useAgentRefresh } from '@/hooks/use-agent-refresh';
 import { useLanguage } from '@/lib/context/language-context';
 import { downloadBlobAsFile, openUrlInNewTab, sanitizeFilename } from '@/lib/utils/download';
 import { useOperationOwner } from '@/hooks/use-operation-owner';
+import { useResumePhoto } from '@/hooks/use-resume-photo';
 import { DEFAULT_TEMPLATE_SETTINGS, type TemplateSettings } from '@/lib/types/template-settings';
 
 type ProcessingStatus = 'pending' | 'processing' | 'ready' | 'failed';
@@ -52,6 +53,7 @@ export default function ResumeViewerPage() {
     translationsRef.current = t;
   }, [t]);
   const { uiLanguage } = useLanguage();
+  const { photoSrc } = useResumePhoto();
   const params = useParams();
   const router = useRouter();
   const {
@@ -637,6 +639,7 @@ export default function ResumeViewerPage() {
               resumeData={localizedResumeData || resumeData}
               template={templateSettings.template}
               settings={templateSettings}
+              photoSrc={photoSrc}
               additionalSectionLabels={{
                 technicalSkills: t('resume.additionalLabels.technicalSkills'),
                 languages: t('resume.additionalLabels.languages'),

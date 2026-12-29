@@ -3042,6 +3042,7 @@ async def download_resume_pdf(
     bodyFont: str = Query("sans-serif", pattern="^(serif|sans-serif|mono)$"),
     compactMode: bool = Query(False),
     showContactIcons: bool = Query(False),
+    showPhoto: bool = Query(False),
     accentColor: str = Query("blue", pattern="^(blue|green|orange|red)$"),
     descriptionFormat: str = Query("bullet", pattern="^(bullet|text)$"),
     lang: str | None = Query(None, pattern="^[a-z]{2}(-[A-Z]{2})?$"),
@@ -3062,6 +3063,7 @@ async def download_resume_pdf(
     - bodyFont: serif, sans-serif, or mono
     - compactMode: enable tighter spacing
     - showContactIcons: show icons in contact info
+    - showPhoto: show the uploaded 1-inch photo in the top-right corner
     - descriptionFormat: bullet (markers) or text ("- " / "-> " line prefixes)
     - lang: locale used for print page translations
     """
@@ -3090,6 +3092,7 @@ async def download_resume_pdf(
         bodyFont=bodyFont,
         compactMode=compactMode,
         showContactIcons=showContactIcons,
+        showPhoto=showPhoto,
         accentColor=accentColor,
         descriptionFormat=descriptionFormat,
         lang=lang,

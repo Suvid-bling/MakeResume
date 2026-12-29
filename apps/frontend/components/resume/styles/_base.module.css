@@ -35,6 +35,31 @@
   padding-bottom: calc(var(--item-gap) * 1.25);
 }
 
+/* 1-inch ID photo (25 x 35 mm) in the top-right corner of the first page.
+   The header (marked data-resume-header in every template) keeps clear of it. */
+.resume-photo {
+  position: absolute;
+  top: var(--margin-top);
+  right: var(--margin-right);
+  width: 25mm;
+  height: 35mm;
+  object-fit: cover;
+  display: block;
+  /* Light grey frame so a white-background photo stays distinct from the page. */
+  box-sizing: border-box;
+  border: 1px solid var(--resume-border-secondary, #d1d5db);
+}
+
+.has-photo [data-resume-header] {
+  min-height: 35mm;
+  padding-inline-end: 29mm;
+}
+
+/* Centred headers pad both sides so the name stays centred on the page. */
+.has-photo [data-resume-header]:global(.text-center) {
+  padding-inline-start: 29mm;
+}
+
 .resume-name {
   font-size: calc(var(--font-size-base) * var(--header-scale));
   font-family: var(--header-font);

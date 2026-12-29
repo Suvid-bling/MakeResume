@@ -76,6 +76,7 @@ export interface TemplateSettings {
   fontSize: FontSizeSettings;
   compactMode: boolean; // Apply tighter spacing across the board
   showContactIcons: boolean; // Show icons next to contact info
+  showPhoto: boolean; // Show the uploaded 1-inch photo in the top-right corner
   accentColor: AccentColor; // Accent color for Modern template
   descriptionFormat: DescriptionFormat; // Bullet markers or "- " / "-> " text prefixes
   // On saved settings: which builder session saved them, and its save number.
@@ -94,6 +95,7 @@ export const DEFAULT_TEMPLATE_SETTINGS: TemplateSettings = {
   fontSize: { base: 3, headerScale: 3, headerFont: 'serif', bodyFont: 'sans-serif' },
   compactMode: false,
   showContactIcons: false,
+  showPhoto: false,
   accentColor: 'blue',
   descriptionFormat: 'bullet',
 };

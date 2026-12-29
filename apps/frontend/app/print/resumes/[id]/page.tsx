@@ -35,6 +35,7 @@ type PageProps = {
     bodyFont?: string;
     compactMode?: string;
     showContactIcons?: string;
+    showPhoto?: string;
     accentColor?: string;
     descriptionFormat?: string;
     lang?: string;
@@ -88,6 +89,26 @@ function parseBoolean(value: string | undefined, defaultValue: boolean): boolean
   if (value === 'true') return true;
   if (value === 'false') return false;
   return defaultValue;
+}
+
+/**
+ * The uploaded photo as a data URL, inlined so Chromium has it before the PDF is
+ * printed. Null when there is none or it cannot be loaded (the resume still prints).
+ */
+async function fetchPhotoDataUrl(): Promise<string | null> {
+  try {
+    const res = await fetch(`${API_BASE}/photo`, { cache: 'no-store' });
+    if (!res.ok) return null;
+    const mediaType = res.headers.get('content-type') ?? '';
+    if (mediaType !== 'image/jpeg' && mediaType !== 'image/png') return null;
+    const bytes = Buffer.from(await res.arrayBuffer());
+    return `data:${mediaType};base64,${bytes.toString('base64')}`;
+  } catch (error) {
+    console.error('Failed to load photo:', {
+      error: error instanceof Error ? error.message : 'Unknown error',
+    });
+    return null;
+  }
 }
 
 async function fetchResumeData(id: string, draftToken?: string): Promise<ResumeData> {
@@ -270,6 +291,7 @@ export default async function PrintResumePage({ params, searchParams }: PageProp
       resolvedSearchParams?.showContactIcons,
       DEFAULT_TEMPLATE_SETTINGS.showContactIcons
     ),
+    showPhoto: parseBoolean(resolvedSearchParams?.showPhoto, DEFAULT_TEMPLATE_SETTINGS.showPhoto),
     accentColor: parseAccentColor(resolvedSearchParams?.accentColor),
     descriptionFormat: parseDescriptionFormat(resolvedSearchParams?.descriptionFormat),
   };
@@ -282,6 +304,7 @@ export default async function PrintResumePage({ params, searchParams }: PageProp
     // Zero out margins in CSS since Playwright handles them
     margins: { top: 0, bottom: 0, left: 0, right: 0 },
   };
+  const photoSrc = settings.showPhoto ? await fetchPhotoDataUrl() : null;
 
   return (
     <>
@@ -302,6 +325,7 @@ export default async function PrintResumePage({ params, searchParams }: PageProp
           additionalSectionLabels={additionalSectionLabels}
           sectionHeadings={sectionHeadings}
           fallbackLabels={fallbackLabels}
+          photoSrc={photoSrc}
         />
       </div>
       {/* ?probe=1: publish the measured layout as window.__resumeLayout for the backend. */}
