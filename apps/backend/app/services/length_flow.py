@@ -161,7 +161,7 @@ def _measurer(
 class LengthPlan:
     """The pre-generation result: what the first prompt shows and what changed."""
 
-    target_pages: int | None
+    target_pages: float | None
     description_format: str
     # The resume the budget was planned on: the source minus the Skills, Awards and
     # Certifications dropped to reach the page target.
@@ -221,7 +221,7 @@ async def plan_length(
     data: dict[str, Any],
     *,
     page_fit: PageFitSettings | None,
-    target_pages: int | None,
+    target_pages: float | None,
     description_format: str,
     job_keywords: dict[str, Any],
     job_description: str,

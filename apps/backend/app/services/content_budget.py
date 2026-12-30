@@ -25,9 +25,12 @@ from app.services.bullet_selector import (
 )
 from app.services.business_layout import is_laid_out
 from app.services.page_fit import (
-    FILL_MIN,
+    FULL_PAGE_GOAL,
     LayoutMeasurement,
     classify_fill,
+    fill_window_text,
+    format_pages,
+    page_goal,
     row_text_key,
 )
 from app.services.text_match import is_cjk_text, keyword_in_text
@@ -37,8 +40,9 @@ logger = logging.getLogger(__name__)
 BudgetMode = Literal["keep", "expand", "condense", "restructure"]
 BudgetStatus = Literal["fit", "over", "under", "unlimited"]
 
-# Where the last page should end after the rewrite (inside the 90% to 100% tolerance).
-TARGET_FILL = 0.95
+# Where a full last page should end after the rewrite (inside the 90% to 100% tolerance).
+# A half-page target (1.5 pages) aims at its own share instead (``page_goal``).
+TARGET_FILL = FULL_PAGE_GOAL
 # A line is planned a little shorter than it measured, so a row at its cap still fits.
 LINE_SAFETY = 0.9
 ACTION_MAX_LINES = 2
@@ -142,7 +146,7 @@ class EntryBudget:
 class ContentBudget:
     """What the page needs and how each work entry should change to supply it."""
 
-    target_pages: int | None
+    target_pages: float | None
     status: BudgetStatus
     pages: int
     last_page_fill: float
@@ -497,7 +501,14 @@ def paragraph_count(lines: int) -> int:
 
 
 def _work_laid_out(work: _Work) -> bool:
-    """True when the entry already is business paragraphs (all plain, no arrows)."""
+    """True when the entry already is business paragraphs.
+
+    Paragraphs and ordinary bullets share the ``bullet`` style, so the text check
+    (no arrows, markers or line breaks) is not enough: the entry must also have no
+    more rows than its lines make paragraphs. Six one-line bullets are not paragraphs.
+    """
+    if len(work.rows) > paragraph_count(work.total_lines):
+        return False
     return is_laid_out({"description": work.rows, "descriptionStyles": work.styles})
 
 
@@ -651,7 +662,7 @@ def section_split(
 def plan_budget(
     data: dict[str, Any],
     layout: LayoutMeasurement,
-    target_pages: int | None,
+    target_pages: float | None,
     *,
     scores: dict[BulletKey, float] | None = None,
     job_keywords: dict[str, Any] | None = None,
@@ -668,8 +679,9 @@ def plan_budget(
     used. ``adjust_lines`` is what steps outside the rewrite will add (+) or remove (-)
     first, such as dropping skills.
 
-    The target is a last page about ``TARGET_FILL`` full. A resume already inside the
-    90% to 100% tolerance keeps its length. Over the target, entries are condensed;
+    The target is a last page about ``TARGET_FILL`` full, or about half full for a
+    half-page target such as 1.5 (``page_goal``). A resume already inside the
+    tolerance (``fill_window``) keeps its length. Over the target, entries are condensed;
     when that would cut more than 40% of an entry's rows, the least relevant bullets
     are dropped first (``ContentBudget.drops``, applied by ``apply_drops``). Under it,
     entries are expanded within ``EXPAND_MIN_ROWS`` / ``EXPAND_SHARE``. With no page
@@ -711,7 +723,8 @@ def plan_budget(
         status = classify_fill(layout.pages, layout.last_page_fill, target_pages)
         need = 0
         if status != "fit":
-            gap = target_pages - layout.pages + TARGET_FILL - layout.last_page_fill
+            used = (layout.pages - 1) + layout.last_page_fill
+            gap = page_goal(target_pages) - used
             need = round(gap * lines_per_page) - adjust_lines
             if status == "over":
                 need = min(need, -1)
@@ -946,7 +959,8 @@ def render_budget_block(
     balancing = budget.work_share is not None
     if budget.target_pages is not None:
         state = (
-            f"Page target: {budget.target_pages} page(s). Now: {budget.pages} page(s), "
+            f"Page target: {format_pages(budget.target_pages)} page(s). "
+            f"Now: {budget.pages} page(s), "
             f"last page {round(budget.last_page_fill * 100)}% full."
         )
         if budget.status == "over":
@@ -955,8 +969,8 @@ def render_budget_block(
             state += f" Add about {budget.delta_lines} lines in total."
         else:
             state += (
-                f" Length is on target ({round(FILL_MIN * 100)}% to 100% counts as "
-                "full): "
+                " Length is on target (a last page between "
+                f"{fill_window_text(budget.target_pages)} full counts): "
                 + (
                     "keep the total length and follow the targets below."
                     if balancing

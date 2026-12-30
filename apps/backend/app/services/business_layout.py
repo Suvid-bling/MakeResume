@@ -1,6 +1,6 @@
 """Business-paragraph layout for work entries (pure code, no LLM).
 
-With the "business layout" switch on, every work entry is written as one short
+With the business layout (the default for Tailor and Create), every work entry is written as one short
 paragraph per business: what was done, and (only when it can be measured) the result
 at the end of the same paragraph, after a sentence end and two full-width spaces:
 
@@ -10,7 +10,8 @@ Models cannot be trusted to type full-width spaces, so the prompt asks them to p
 `` -> `` in front of the result and this module turns that marker into the real
 separator. It also folds stray result rows (``-> ...``) into the paragraph above,
 deletes source ("出处") rows and parentheses, removes em dashes, and marks every row
-``plain`` (no bullet, no ``- `` prefix).
+``PARAGRAPH_STYLE`` (``bullet``), so each paragraph starts with a bullet marker
+(``- `` in the text format). The user can still switch a row to plain in the editor.
 
 Full-width spaces survive every later step: HTML rendering, the PDF, the page-fit row
 matching (``" ".join(text.split())``), the unit counting and ``scrub_em_dashes``
@@ -27,6 +28,9 @@ from typing import Any
 
 from app.services.text_match import is_cjk_text
 from app.services.writing_quality import scrub_em_dashes
+
+# The row style of a business paragraph: a bullet marker at the head of each one.
+PARAGRAPH_STYLE = "bullet"
 
 FULL_WIDTH_SPACE = "\u3000"
 NO_BREAK_SPACE = "\u00a0"
@@ -148,7 +152,7 @@ def layout_entry(entry: dict[str, Any]) -> bool:
     if not paragraphs:
         return False
     entry["description"] = paragraphs
-    entry["descriptionStyles"] = ["plain"] * len(paragraphs)
+    entry["descriptionStyles"] = [PARAGRAPH_STYLE] * len(paragraphs)
     return True
 
 
@@ -173,7 +177,12 @@ def apply_business_layout(
 
 
 def is_laid_out(entry: dict[str, Any]) -> bool:
-    """True when every row is a ``plain`` paragraph without an arrow or a marker."""
+    """True when every row is a ``PARAGRAPH_STYLE`` row without an arrow or a marker.
+
+    This checks the text only. Ordinary bullet rows pass it too, so a caller that must
+    tell paragraphs from one-sentence bullets also compares the row count
+    (``content_budget._work_laid_out``).
+    """
     description = entry.get("description")
     styles = entry.get("descriptionStyles")
     if not isinstance(description, list) or not description:
@@ -181,7 +190,9 @@ def is_laid_out(entry: dict[str, Any]) -> bool:
     if not isinstance(styles, list) or len(styles) != len(description):
         return False
     return all(
-        style == "plain" and isinstance(row, str) and layout_rows([row]) == [row]
+        style == PARAGRAPH_STYLE
+        and isinstance(row, str)
+        and layout_rows([row]) == [row]
         for row, style in zip(description, styles, strict=True)
     )
 

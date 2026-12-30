@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Any
 
-from app.services.business_layout import layout_rows
+from app.services.business_layout import PARAGRAPH_STYLE, layout_rows
 from app.services.content_budget import ContentBudget
 from app.services.resume_preservation import (
     _ARROW_PREFIX_RE,
@@ -244,7 +244,7 @@ def accept_rewrite_rows(
             if not rows:
                 result.reverted[path] = REASON_BAD_VALUE
                 continue
-            styles = ["plain"] * len(rows)
+            styles = [PARAGRAPH_STYLE] * len(rows)
         if not plan.min_rows <= len(rows) <= plan.max_rows:
             result.reverted[path] = REASON_ROW_COUNT
             continue

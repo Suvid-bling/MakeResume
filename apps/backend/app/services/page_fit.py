@@ -3,6 +3,7 @@
 import html
 import io
 import logging
+import math
 import re
 import statistics
 import time
@@ -28,6 +29,11 @@ logger = logging.getLogger(__name__)
 # A last page filled to at least this share of its height (and at most 100%) counts as
 # "full": the 10% tolerance around the page target.
 FILL_MIN = 0.90
+# Where a full last page should end after a rewrite (inside the 90% to 100% tolerance).
+FULL_PAGE_GOAL = 0.95
+# A target with a half page (1.5, 2.5 pages) asks for a last page that ends at its
+# share of the page (0.5); this far either side of it counts as on target (45% to 55%).
+PART_PAGE_TOLERANCE = 0.05
 
 FillStatus = Literal["fit", "over", "under"]
 
@@ -80,9 +86,51 @@ def count_pdf_pages(pdf_bytes: bytes) -> int:
     return len(list(PDFPage.get_pages(io.BytesIO(pdf_bytes))))
 
 
-def page_limit(fit: PageFitSettings | None, max_pages: int | None) -> int | None:
-    """The page cap that applies: None in CV mode, which reports pages and never caps."""
+def page_limit(fit: PageFitSettings | None, max_pages: float | None) -> float | None:
+    """The page target that applies: None in CV mode, which reports pages and never caps."""
     return None if fit is not None and fit.cv_mode else max_pages
+
+
+def page_cap(target: float) -> int:
+    """Whole pages a page target allows: 1 -> 1, 1.5 -> 2, 2 -> 2."""
+    return math.ceil(target - 1e-9)
+
+
+def _last_page_share(target: float) -> float:
+    """How much of the last allowed page the target asks for: 1.0, or 0.5 for 1.5."""
+    return target - (page_cap(target) - 1)
+
+
+def is_part_page(target: float) -> bool:
+    """True for a target that ends part way down a page (1.5, 2.5)."""
+    return _last_page_share(target) < 1 - 1e-9
+
+
+def fill_window(target: float) -> tuple[float, float]:
+    """The last-page fill that counts as on target: 90% to 100% for whole pages,
+    45% to 55% for a half page."""
+    if is_part_page(target):
+        share = _last_page_share(target)
+        return share - PART_PAGE_TOLERANCE, share + PART_PAGE_TOLERANCE
+    return FILL_MIN, 1.0
+
+
+def page_goal(target: float) -> float:
+    """Pages used (full pages plus the last page's fill) at the planning goal:
+    2 -> 1.95 (a last page 95% full), 1.5 -> 1.5 (a last page half full)."""
+    share = _last_page_share(target)
+    return (page_cap(target) - 1) + (share if is_part_page(target) else FULL_PAGE_GOAL)
+
+
+def format_pages(target: float) -> str:
+    """A page target for prompts and messages: "2", "1.5"."""
+    return f"{target:g}"
+
+
+def fill_window_text(target: float) -> str:
+    """The on-target last-page fill in words: "90% and 100%", "45% and 55%"."""
+    low, high = fill_window(target)
+    return f"{round(low * 100)}% and {round(high * 100)}%"
 
 
 def print_margins(fit: PageFitSettings) -> dict[str, int]:
@@ -225,21 +273,27 @@ def measure_pdf_layout(pdf_bytes: bytes, fit: PageFitSettings) -> PdfLayout:
 
 
 def classify_fill(
-    pages: int, last_page_fill: float, target_pages: int | None
+    pages: int, last_page_fill: float, target_pages: float | None
 ) -> FillStatus:
     """Whether a measured resume fits its page target.
 
-    ``fit``: exactly ``target_pages`` pages with the last page filled to ``FILL_MIN`` or
-    more. ``over``: more pages than the target. ``under``: fewer pages, or a last page
-    emptier than ``FILL_MIN``. No target (unlimited) always fits.
+    ``fit``: exactly ``page_cap(target_pages)`` pages with the last page inside
+    ``fill_window`` (90% to 100% for whole pages, 45% to 55% for a half page).
+    ``over``: more pages, or a half-page target's last page fuller than its window.
+    ``under``: fewer pages, or a last page emptier than its window. No target
+    (unlimited) always fits.
     """
     if target_pages is None:
         return "fit"
-    if pages > target_pages:
+    cap = page_cap(target_pages)
+    if pages > cap:
         return "over"
-    if pages < target_pages:
+    if pages < cap:
         return "under"
-    return "fit" if last_page_fill >= FILL_MIN - 1e-9 else "under"
+    low, high = fill_window(target_pages)
+    if last_page_fill > high + 1e-9:
+        return "over"
+    return "fit" if last_page_fill >= low - 1e-9 else "under"
 
 
 @dataclass(frozen=True)

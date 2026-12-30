@@ -21,6 +21,7 @@ from app.services.page_fit import (
     LayoutMeasurement,
     measure_layout,
     measure_page_count,
+    page_cap,
     page_limit,
 )
 
@@ -61,7 +62,7 @@ async def run_bullet_selection(
     job_keywords: dict[str, Any],
     max_per_entry: int | None,
     page_fit: PageFitSettings | None,
-    max_pages: int = 1,
+    max_pages: float = 1,
 ) -> SelectionOutcome:
     scores, scoring = await score_bullets(source_data, job_description, job_keywords)
     selection = select_bullets(source_data, scores, max_per_entry)
@@ -73,6 +74,9 @@ async def run_bullet_selection(
     trimmed = 0
     pages: int | None = None
     limit = page_limit(page_fit, max_pages)
+    # Bullet selection only counts whole pages: a 1.5-page target is fitted into 2
+    # pages here, and the length safety net then aims for a half-full last page.
+    cap = page_cap(limit) if limit is not None else None
     if page_fit is not None:
         fit_deadline = _page_fit_deadline()
 
@@ -82,7 +86,7 @@ async def run_bullet_selection(
             )
 
         fit = await fit_to_page_limit(
-            selection.data, selection.scores, measure, max_pages=limit
+            selection.data, selection.scores, measure, max_pages=cap
         )
         data, status, trimmed, pages = fit.data, fit.status, fit.trimmed, fit.pages
         if status == "over":
@@ -91,7 +95,7 @@ async def run_bullet_selection(
             warnings.append(PAGE_FIT_UNAVAILABLE_WARNING)
     summary = BulletSelectionSummary(
         max_per_entry=max_per_entry,
-        max_pages=limit if page_fit is not None else None,
+        max_pages=cap if page_fit is not None else None,
         bullets_before=selection.bullets_before,
         bullets_after=count_bullets(data),
         trimmed_for_fit=trimmed,

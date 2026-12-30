@@ -29,8 +29,12 @@ from app.schemas.models import (
     _split_skill_items,
 )
 from app.services.bullet_selector import PageMeasureError
-from app.services.content_budget import TARGET_FILL
-from app.services.page_fit import FillStatus, LayoutMeasurement, classify_fill
+from app.services.page_fit import (
+    FillStatus,
+    LayoutMeasurement,
+    classify_fill,
+    page_goal,
+)
 from app.services.text_match import keyword_in_text, normalize_skill_key
 
 logger = logging.getLogger(__name__)
@@ -267,7 +271,7 @@ def _with_additional(
     return result
 
 
-def _is_over(layout: LayoutMeasurement, target_pages: int) -> bool:
+def _is_over(layout: LayoutMeasurement, target_pages: float) -> bool:
     return classify_fill(layout.pages, layout.last_page_fill, target_pages) == "over"
 
 
@@ -287,7 +291,7 @@ async def remove_additional_to_fit(
     data: dict[str, Any],
     order: list[AdditionalDrop],
     measure: MeasureFn,
-    target_pages: int,
+    target_pages: float,
     *,
     additional_full: dict[str, Any] | None = None,
     dropped: list[AdditionalDrop] | None = None,
@@ -357,7 +361,7 @@ async def restore_additional_to_fit(
     additional_full: dict[str, Any],
     dropped: list[AdditionalDrop],
     measure: MeasureFn,
-    target_pages: int,
+    target_pages: float,
     *,
     baseline: LayoutMeasurement | None = None,
     max_renders: int = MAX_SEARCH_RENDERS,
@@ -408,14 +412,14 @@ async def restore_additional_to_fit(
     return RemovalResult(built, remaining, low_layout, renders, False)
 
 
-def fit_distance(layout: LayoutMeasurement, target_pages: int) -> tuple[int, float]:
+def fit_distance(layout: LayoutMeasurement, target_pages: float) -> tuple[int, float]:
     """How far a measured version is from the target; smaller is better.
 
     Fits come first, then versions that are too short, then versions over the target
     (which must always be cut), each ordered by how far off they are in pages.
     """
     used = (layout.pages - 1) + layout.last_page_fill
-    goal = (target_pages - 1) + TARGET_FILL
+    goal = page_goal(target_pages)
     status = classify_fill(layout.pages, layout.last_page_fill, target_pages)
     if status == "fit":
         return 0, abs(used - goal)
@@ -445,8 +449,8 @@ class RewriteRequest:
     data: dict[str, Any]
     layout: LayoutMeasurement
     status: FillStatus
-    target_pages: int
-    # Pages still to add (+) or remove (-) to reach a last page TARGET_FILL full.
+    target_pages: float
+    # Pages still to add (+) or remove (-) to reach the target's ``page_goal``.
     page_gap: float
 
 
@@ -492,7 +496,7 @@ def _resume_text(data: dict[str, Any]) -> str:
 
 
 def _summary_status(
-    layout: LayoutMeasurement | None, target: int
+    layout: LayoutMeasurement | None, target: float
 ) -> Literal["fit", "over", "under", "unavailable"]:
     if layout is None:
         return "unavailable"
@@ -503,7 +507,7 @@ async def run_length_fit(
     data: dict[str, Any],
     *,
     measure: MeasureFn,
-    target_pages: int | None,
+    target_pages: float | None,
     rewrite: RewriteFn | None = None,
     row_restore: RowRestore | None = None,
     additional_full: dict[str, Any] | None = None,
@@ -702,7 +706,7 @@ async def run_length_fit(
                 layout=best.layout,
                 status=status,
                 target_pages=target_pages,
-                page_gap=(target_pages - 1) + TARGET_FILL - used,
+                page_gap=page_goal(target_pages) - used,
             )
             rounds += 1
             ai_calls += 1
@@ -774,7 +778,7 @@ async def _restore_rows(
     best: _Version,
     row_restore: RowRestore,
     measure: MeasureFn,
-    target_pages: int,
+    target_pages: float,
     consider: Callable[[_Version], None],
     max_renders: int = MAX_SEARCH_RENDERS,
 ) -> None:

@@ -32,7 +32,7 @@ from app.prompts import (
     get_language_name,
 )
 from app.schemas.models import CreateCheckItem, ResumeData
-from app.services.business_layout import layout_rows
+from app.services.business_layout import PARAGRAPH_STYLE, layout_rows
 from app.services.content_budget import (
     ContentBudget,
     business_layout_rules,
@@ -45,7 +45,11 @@ from app.services.improver import (
     _sanitize_user_input,
     _set_at_path,
 )
-from app.services.page_fit import FILL_MIN, LayoutMeasurement
+from app.services.page_fit import (
+    LayoutMeasurement,
+    fill_window_text,
+    format_pages,
+)
 from app.services.style_profile import (
     _SKILL_LABEL_RE,
     StyleProfile,
@@ -575,7 +579,7 @@ def merge_created_content(
             entry["title"] = scrub_em_dashes(str(generated.get("title", "")).strip())
         if business_layout:
             bullets = layout_rows(generated.get("description", []))
-            styles = ["plain"] * len(bullets)
+            styles = [PARAGRAPH_STYLE] * len(bullets)
         else:
             bullets, styles = _parse_generated_rows(
                 generated.get("description", []), generated.get("descriptionStyles")
@@ -1007,12 +1011,15 @@ def render_create_budget(
     return f"\n{block}\n"
 
 
-def page_gap_problems(layout: LayoutMeasurement, status: str, target_pages: int) -> str:
+def page_gap_problems(
+    layout: LayoutMeasurement, status: str, target_pages: float
+) -> str:
     """The page gap as the problem text of the create repair prompt."""
     now = (
         f"The resume runs to {layout.pages} page(s) and the last page is "
-        f"{round(layout.last_page_fill * 100)}% full. The target is {target_pages} "
-        f"page(s) with the last page between {round(FILL_MIN * 100)}% and 100% full."
+        f"{round(layout.last_page_fill * 100)}% full. The target is "
+        f"{format_pages(target_pages)} page(s), which is a last page between "
+        f"{fill_window_text(target_pages)} full."
     )
     if status == "over":
         return f"- {now} It is too long: shorten the work rows so it fits."
@@ -1071,7 +1078,7 @@ async def repair_created_length(
     data: dict[str, Any],
     layout: LayoutMeasurement,
     status: str,
-    target_pages: int,
+    target_pages: float,
     profile: StyleProfile,
     sample_text: str,
     job_description: str,
